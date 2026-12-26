@@ -49,7 +49,7 @@ from .app_dialogs import AppMessageBox as QMessageBox
 from .app_dialogs import ask_text
 from .device_artwork import DeviceArtwork
 from .theme import COLORS, style_combo_popup
-from .widgets import TriangleDoubleSpinBox
+from .widgets import TriangleDoubleSpinBox, TriangleSpinBox
 
 CUSTOM_PRESET_ID = "__custom__"
 
@@ -67,10 +67,6 @@ def _set_property(widget: QWidget, name: str, value: str) -> None:
         return
     widget.setProperty(name, value)
     _repolish(widget)
-
-
-def _format_percent(value: float) -> str:
-    return f"{round(float(value) * 100):d}%"
 
 
 class DeviceCurveGraph(QWidget):
@@ -295,19 +291,25 @@ class DeviceOptionCard(QFrame):
         self.slider.setSingleStep(1)
         self.slider.setPageStep(5)
         self.slider.setToolTip("这段器材的强度")
-        self.slider.setMinimumWidth(58)
+        self.slider.setMinimumWidth(34)
         slider_row.addWidget(self.slider, 1)
-        self.percent_label = QLabel("100%")
-        self.percent_label.setObjectName("DeviceCardPercent")
-        self.percent_label.setMinimumWidth(28)
-        self.percent_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        slider_row.addWidget(self.percent_label)
+        self.value_spin = TriangleSpinBox()
+        self.value_spin.setObjectName("DeviceCardSpin")
+        self.value_spin.setRange(0, 100)
+        self.value_spin.setSingleStep(1)
+        self.value_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.value_spin.setFixedWidth(66)
+        self.value_spin.setKeyboardTracking(False)
+        self.value_spin.setToolTip("这段器材的强度，可直接输入 0–100，或用上下三角逐格调整")
+        self.value_spin.setAccessibleName(f"{SLOT_LABELS[slot_name]}强度")
+        slider_row.addWidget(self.value_spin)
         layout.addLayout(slider_row)
 
         for target in (self.inner, self.header_label, self.artwork, self.name_label):
             target.installEventFilter(self)
         self.bypass_check.toggled.connect(self._on_bypass_toggled)
         self.slider.valueChanged.connect(self._on_slider_changed)
+        self.value_spin.valueChanged.connect(self._on_spin_changed)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
         # Qt replaces the second press of a fast click pair with a DblClick.
@@ -361,23 +363,36 @@ class DeviceOptionCard(QFrame):
         self._syncing = True
         try:
             self.bypass_check.setChecked(slot.bypassed)
-            self.slider.setValue(int(round(float(slot.intensity) * 100.0)))
-            self.percent_label.setText(_format_percent(slot.intensity))
+            self._set_control_value(int(round(float(slot.intensity) * 100.0)))
             self._effect.setOpacity(0.52 if slot.bypassed else 1.0)
             _set_property(self, "bypassed", "true" if slot.bypassed else "false")
         finally:
             self._syncing = was_syncing
 
+    def _set_control_value(self, value: int) -> None:
+        value = max(0, min(100, int(value)))
+        for widget in (self.slider, self.value_spin):
+            blocked = widget.blockSignals(True)
+            widget.setValue(value)
+            widget.blockSignals(blocked)
+
     def slot_value(self) -> DeviceSlotSettings:
         assert self._item is not None
         return DeviceSlotSettings(
             item_id=self._item.id,
-            intensity=float(self.slider.value()) / 100.0,
+            intensity=float(self.value_spin.value()) / 100.0,
             bypassed=bool(self.bypass_check.isChecked()),
         )
 
     def _on_slider_changed(self, value: int) -> None:
-        self.percent_label.setText(f"{int(value)}%")
+        self._set_control_value(value)
+        if self._syncing:
+            return
+        self.selected.emit(self.slot_name)
+        self.edited.emit(self.slot_name)
+
+    def _on_spin_changed(self, value: int) -> None:
+        self._set_control_value(value)
         if self._syncing:
             return
         self.selected.emit(self.slot_name)
@@ -605,9 +620,17 @@ class DeviceSimulationPage(QFrame):
         intensity_label.setObjectName("PluginFieldLabel")
         intensity_header.addWidget(intensity_label)
         intensity_header.addStretch(1)
-        self.intensity_value = QLabel("100%")
-        self.intensity_value.setObjectName("DeviceValueLabel")
-        intensity_header.addWidget(self.intensity_value)
+        self.intensity_spin = TriangleSpinBox()
+        self.intensity_spin.setObjectName("DeviceIntensitySpin")
+        self.intensity_spin.setRange(0, 100)
+        self.intensity_spin.setSingleStep(1)
+        self.intensity_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.intensity_spin.setFixedWidth(70)
+        self.intensity_spin.setKeyboardTracking(False)
+        self.intensity_spin.setToolTip("本段强度 0–100，可直接输入或逐格调整")
+        self.intensity_spin.setAccessibleName("当前段强度")
+        self.intensity_spin.valueChanged.connect(self._on_intensity_spin_changed)
+        intensity_header.addWidget(self.intensity_spin)
         left_layout.addLayout(intensity_header)
         self.intensity_slider = QSlider(Qt.Horizontal)
         self.intensity_slider.setObjectName("DeviceIntensitySlider")
@@ -690,10 +713,17 @@ class DeviceSimulationPage(QFrame):
         self.global_slider.setMaximumWidth(230)
         self.global_slider.valueChanged.connect(self._on_global_changed)
         row.addWidget(self.global_slider)
-        self.global_value = QLabel("整体染色 100%")
-        self.global_value.setObjectName("PluginMuted")
-        self.global_value.setMinimumWidth(112)
-        row.addWidget(self.global_value)
+        self.global_spin = TriangleSpinBox()
+        self.global_spin.setObjectName("DeviceGlobalSpin")
+        self.global_spin.setRange(0, 150)
+        self.global_spin.setSingleStep(1)
+        self.global_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.global_spin.setFixedWidth(72)
+        self.global_spin.setKeyboardTracking(False)
+        self.global_spin.setToolTip("整体染色 0–150%，保留原有上限；可直接输入或逐格调整")
+        self.global_spin.setAccessibleName("整体染色")
+        self.global_spin.valueChanged.connect(self._on_global_spin_changed)
+        row.addWidget(self.global_spin)
         row.addStretch(1)
         self.dirty_label = QLabel("有未应用修改")
         self.dirty_label.setObjectName("PluginDirty")
@@ -876,10 +906,10 @@ class DeviceSimulationPage(QFrame):
         try:
             for slot_name in DEVICE_SLOTS:
                 self._sync_card(slot_name)
-            self.intensity_slider.setValue(int(round(self._draft.slot(self._selected_slot).intensity * 100)))
-            self.intensity_value.setText(_format_percent(self._draft.slot(self._selected_slot).intensity))
-            self.global_slider.setValue(int(round(self._draft.global_strength * 100)))
-            self.global_value.setText(f"整体染色 {self.global_slider.value()}%")
+            self._set_intensity_controls(
+                int(round(self._draft.slot(self._selected_slot).intensity * 100))
+            )
+            self._set_global_controls(int(round(self._draft.global_strength * 100)))
             self._sync_selected_details()
         finally:
             self._syncing = False
@@ -895,8 +925,7 @@ class DeviceSimulationPage(QFrame):
         was = self._syncing
         self._syncing = True
         try:
-            self.intensity_slider.setValue(int(round(slot.intensity * 100)))
-            self.intensity_value.setText(_format_percent(slot.intensity))
+            self._set_intensity_controls(int(round(slot.intensity * 100)))
             for spin, value in zip(self.trim_spins, (slot.low_trim_db, slot.mid_trim_db, slot.high_trim_db)):
                 spin.setValue(float(value))
         finally:
@@ -1002,8 +1031,7 @@ class DeviceSimulationPage(QFrame):
         if slot_name == self._selected_slot:
             self._syncing = True
             try:
-                self.intensity_slider.setValue(int(round(new.intensity * 100)))
-                self.intensity_value.setText(_format_percent(new.intensity))
+                self._set_intensity_controls(int(round(new.intensity * 100)))
             finally:
                 self._syncing = False
         self._draft_changed()
@@ -1038,10 +1066,31 @@ class DeviceSimulationPage(QFrame):
         self.creative_badge.setVisible(bool(item.creative_micro_eq))
         self._draft_changed()
 
+    def _set_intensity_controls(self, value: int) -> None:
+        value = max(0, min(100, int(value)))
+        for widget in (self.intensity_slider, self.intensity_spin):
+            blocked = widget.blockSignals(True)
+            widget.setValue(value)
+            widget.blockSignals(blocked)
+
+    def _set_global_controls(self, value: int) -> None:
+        value = max(0, min(150, int(value)))
+        for widget in (self.global_slider, self.global_spin):
+            blocked = widget.blockSignals(True)
+            widget.setValue(value)
+            widget.blockSignals(blocked)
+
     def _on_intensity_slider_changed(self, value: int) -> None:
+        self._set_intensity_controls(value)
+        self._apply_intensity_value(value)
+
+    def _on_intensity_spin_changed(self, value: int) -> None:
+        self._set_intensity_controls(value)
+        self._apply_intensity_value(value)
+
+    def _apply_intensity_value(self, value: int) -> None:
         if self._syncing:
             return
-        self.intensity_value.setText(f"{int(value)}%")
         slot_name = self._selected_slot
         old = self._draft.slot(slot_name)
         self._draft = self._draft.with_slot(slot_name, replace(old, intensity=float(value) / 100.0))
@@ -1067,9 +1116,16 @@ class DeviceSimulationPage(QFrame):
         self._draft_changed()
 
     def _on_global_changed(self, value: int) -> None:
+        self._set_global_controls(value)
+        self._apply_global_value(value)
+
+    def _on_global_spin_changed(self, value: int) -> None:
+        self._set_global_controls(value)
+        self._apply_global_value(value)
+
+    def _apply_global_value(self, value: int) -> None:
         if self._syncing:
             return
-        self.global_value.setText(f"整体染色 {int(value)}%")
         self._draft = replace(self._draft, global_strength=float(value) / 100.0)
         self._draft_changed()
 

@@ -18,6 +18,7 @@ from .models import (
     SegmentDraft,
     Track,
 )
+from .lyrics import TrackLyricsRecord
 from .timeline import canonical_segments
 
 
@@ -126,6 +127,15 @@ class Repository:
                 track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
                 position INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (playlist_id, track_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS track_lyrics (
+                track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+                content TEXT,
+                origin TEXT NOT NULL DEFAULT '',
+                origin_name TEXT NOT NULL DEFAULT '',
+                offset_ms INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_segments_scene ON segments(scene_id, position);
@@ -480,6 +490,86 @@ class Repository:
 
     def delete_track(self, track_id: int) -> None:
         self.connection.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
+        self.connection.commit()
+
+    # 歌词
+
+    def get_track_lyrics(self, track_id: int | None) -> TrackLyricsRecord | None:
+        if track_id is None:
+            return None
+        row = self.connection.execute(
+            "SELECT * FROM track_lyrics WHERE track_id = ?", (int(track_id),)
+        ).fetchone()
+        if row is None:
+            return None
+        return TrackLyricsRecord(
+            track_id=int(row["track_id"]),
+            content=row["content"],
+            origin=str(row["origin"] or ""),
+            origin_name=str(row["origin_name"] or ""),
+            offset_ms=int(row["offset_ms"] or 0),
+            updated_at=str(row["updated_at"] or ""),
+        )
+
+    def set_track_lyrics(
+        self,
+        track_id: int,
+        content: str,
+        *,
+        origin: str = "manual",
+        origin_name: str = "",
+        offset_ms: int = 0,
+    ) -> TrackLyricsRecord:
+        self.connection.execute(
+            """
+            INSERT INTO track_lyrics(
+                track_id, content, origin, origin_name, offset_ms, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(track_id) DO UPDATE SET
+                content = excluded.content,
+                origin = excluded.origin,
+                origin_name = excluded.origin_name,
+                offset_ms = excluded.offset_ms,
+                updated_at = excluded.updated_at
+            """,
+            (
+                int(track_id),
+                str(content),
+                str(origin),
+                str(origin_name),
+                int(offset_ms),
+                _now(),
+            ),
+        )
+        self.connection.commit()
+        record = self.get_track_lyrics(track_id)
+        assert record is not None
+        return record
+
+    def set_track_lyrics_offset(self, track_id: int, offset_ms: int) -> TrackLyricsRecord:
+        existing = self.get_track_lyrics(track_id)
+        if existing is None:
+            self.connection.execute(
+                """
+                INSERT INTO track_lyrics(track_id, content, origin, origin_name, offset_ms, updated_at)
+                VALUES (?, NULL, '', '', ?, ?)
+                """,
+                (int(track_id), int(offset_ms), _now()),
+            )
+        else:
+            self.connection.execute(
+                "UPDATE track_lyrics SET offset_ms = ?, updated_at = ? WHERE track_id = ?",
+                (int(offset_ms), _now(), int(track_id)),
+            )
+        self.connection.commit()
+        record = self.get_track_lyrics(track_id)
+        assert record is not None
+        return record
+
+    def delete_track_lyrics(self, track_id: int) -> None:
+        self.connection.execute(
+            "DELETE FROM track_lyrics WHERE track_id = ?", (int(track_id),)
+        )
         self.connection.commit()
 
     def set_track_favorite(self, track_id: int, favorite: bool) -> None:

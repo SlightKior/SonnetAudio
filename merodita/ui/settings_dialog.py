@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 from ..paths import AppPaths, package_asset
 from .app_dialogs import FramelessDialog, WindowBar
 from .shortcuts import ShortcutEditor
+from .lyrics_settings import LyricsSettingsPanel
 from .theme import (
     MAX_FONT_SIZE,
     MIN_FONT_SIZE,
@@ -51,6 +53,10 @@ class SettingsDialog(FramelessDialog):
         default_cover_path: str | None = None,
         prefetch_previous: int = 1,
         prefetch_next: int = 1,
+        kaomoji_dwell_ms: int = 3000,
+        lyrics_manager=None,
+        tracks: list | None = None,
+        current_track_id: int | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -324,6 +330,27 @@ class SettingsDialog(FramelessDialog):
         prefetch_layout.addStretch(1)
         self.tabs.addTab(self.prefetch_page, "预渲染")
 
+        self.lyrics_page = QScrollArea()
+        self.lyrics_page.setObjectName("LyricsSettingsScroll")
+        self.lyrics_page.setWidgetResizable(True)
+        self.lyrics_page.setFrameShape(QFrame.Shape.NoFrame)
+        self.lyrics_page.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.lyrics_page.setAlignment(
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop
+        )
+        self.lyrics_panel = LyricsSettingsPanel(
+            lyrics_manager,
+            tracks,
+            current_track_id,
+            kaomoji_dwell_ms,
+            self.lyrics_page,
+        )
+        self.lyrics_panel.lyrics_changed.connect(self._on_lyrics_changed)
+        self.lyrics_page.setWidget(self.lyrics_panel)
+        self.tabs.addTab(self.lyrics_page, "歌词")
+
         self.shortcut_page = QWidget()
         shortcut_layout = QVBoxLayout(self.shortcut_page)
         shortcut_layout.setContentsMargins(0, 12, 0, 4)
@@ -352,7 +379,18 @@ class SettingsDialog(FramelessDialog):
         if self.shortcut_editor.has_conflicts():
             self.tabs.setCurrentWidget(self.shortcut_page)
             return
+        if not self.lyrics_panel.commit_pending():
+            self.tabs.setCurrentWidget(self.lyrics_page)
+            return
         super().accept()
+
+    def _on_lyrics_changed(self, _track_id: int) -> None:
+        """Propagate explicit save/import actions to the main window immediately."""
+
+        parent = self.parent()
+        callback = getattr(parent, "_on_lyrics_changed", None)
+        if callable(callback):
+            callback(_track_id)
 
     def values(
         self,
@@ -368,6 +406,9 @@ class SettingsDialog(FramelessDialog):
 
     def prefetch_values(self) -> tuple[int, int]:
         return int(self.prefetch_previous_spin.value()), int(self.prefetch_next_spin.value())
+
+    def lyrics_values(self) -> int:
+        return self.lyrics_panel.dwell_ms()
 
     def cover_source(self) -> str | None:
         return self._default_cover_source

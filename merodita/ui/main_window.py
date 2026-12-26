@@ -63,6 +63,12 @@ from ..db import Repository
 from ..default_cover import ensure_default_cover, set_default_cover
 from ..device_catalog import DEVICE_SLOTS, SLOT_LABELS as DEVICE_SLOTS_LABELS
 from ..library import LibraryService
+from ..lyrics import (
+    KAOMOJI_DWELL_DEFAULT_MS,
+    KAOMOJI_DWELL_MAX_MS,
+    KAOMOJI_DWELL_MIN_MS,
+    LyricsManager,
+)
 from ..curves import CurveData, load_curve_file
 from ..models import Headphone, Playlist, Scene, SegmentDraft, Track
 from ..paths import AppPaths
@@ -90,6 +96,7 @@ from .app_dialogs import ask_text
 from .dialogs import CurveCompareDialog
 from .library_dialog import LibraryDialog, choose_open_files
 from .manual_eq_panel import ManualEqPanel
+from .lyrics_view import LyricsView
 from .pick_dialogs import HeadphonePickerDialog, SongPickerDialog
 from .plugin_workspace import PluginWorkspace
 from .settings_dialog import SettingsDialog
@@ -159,11 +166,23 @@ class MainWindow(QMainWindow):
         self.paths = paths
         self.repository = repository
         self.library = library
+        self.lyrics_manager = LyricsManager(repository)
         self.settings = QSettings(str(paths.settings_path), QSettings.IniFormat)
         self._ui_font_size = load_ui_font(paths.settings_path)[1]
         self._manual_eq = load_manual_eq(paths.settings_path)
         self._audio_fx = load_audio_fx(paths.settings_path)
         self._default_cover_path = ensure_default_cover(paths)
+        try:
+            dwell_ms = int(
+                self.settings.value("lyrics/kaomoji_dwell_ms", KAOMOJI_DWELL_DEFAULT_MS)
+            )
+        except (TypeError, ValueError):
+            dwell_ms = KAOMOJI_DWELL_DEFAULT_MS
+        self._lyrics_dwell_ms = max(
+            KAOMOJI_DWELL_MIN_MS, min(KAOMOJI_DWELL_MAX_MS, dwell_ms)
+        )
+        self._lyrics_visible = False
+        self._resolved_lyrics = None
         close_action = str(self.settings.value("ui/close_action", "exit") or "exit")
         self._close_action = close_action if close_action in {"exit", "tray"} else "exit"
         self._tray_icon: QSystemTrayIcon | None = None
@@ -340,7 +359,7 @@ class MainWindow(QMainWindow):
         self._brand_text.setText("Merodita" if modern else "MERODITA")
         self.top_add_button.setText("＋ 添加歌曲" if modern else "添加歌曲")
         self.stage.layout().setContentsMargins(30 if modern else 38, 20, 30 if modern else 38, 14)
-        self.stage.layout().itemAt(0).layout().setSpacing(20 if modern else 28)
+        self._stage_tiles_layout.setSpacing(20 if modern else 28)
         self._interval_title.setText("区间编辑" if modern else "时间段")
         self._interval_note.setVisible(not modern)
         self.apply_interval_loudness_button.setText("写入响度" if modern else "写入区间响度")
@@ -636,7 +655,7 @@ class MainWindow(QMainWindow):
         for tile in (self.album_tile, self.source_tile, self.target_tile):
             tile.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
             row.addWidget(tile, 1)
-        self.album_tile.image_clicked.connect(self._on_album_clicked)
+        self.album_tile.image_clicked.connect(self._toggle_lyrics_view)
         self.album_tile.link_clicked.connect(self._on_album_clicked)
         self.source_tile.image_clicked.connect(self._on_source_tile_clicked)
         self.source_tile.curve_clicked.connect(self._on_source_tile_clicked)
@@ -644,7 +663,22 @@ class MainWindow(QMainWindow):
         self.target_tile.image_clicked.connect(self._on_target_tile_clicked)
         self.target_tile.curve_clicked.connect(self._on_target_tile_clicked)
         self.target_tile.link_clicked.connect(self._on_target_tile_clicked)
-        layout.addLayout(row, 1)
+        self._stage_tiles_layout = row
+        self._stage_tiles = QWidget()
+        self._stage_tiles.setObjectName("StageTiles")
+        tiles_layout = QVBoxLayout(self._stage_tiles)
+        tiles_layout.setContentsMargins(0, 0, 0, 0)
+        tiles_layout.setSpacing(0)
+        tiles_layout.addLayout(row, 1)
+        self.lyrics_view = LyricsView()
+        self.lyrics_view.set_kaomoji_dwell(self._lyrics_dwell_ms)
+        self.lyrics_view.back_requested.connect(self._show_album_from_lyrics)
+        self.stage_stack = QStackedWidget()
+        self.stage_stack.setObjectName("StageStack")
+        self.stage_stack.addWidget(self._stage_tiles)
+        self.stage_stack.addWidget(self.lyrics_view)
+        self.stage_stack.setCurrentWidget(self._stage_tiles)
+        layout.addWidget(self.stage_stack, 1)
 
         self.stage_status = QLabel("")
         self.stage_status.setObjectName("StageHint")
@@ -2487,6 +2521,8 @@ class MainWindow(QMainWindow):
                 self._playhead_ms = position
                 self.timeline.set_playhead(position)
                 self._update_time_ui()
+            if self._lyrics_visible:
+                self.lyrics_view.set_position(position)
             if (
                 self.player.finished
                 and not self._finished_handled
@@ -3071,9 +3107,9 @@ class MainWindow(QMainWindow):
                 kind="cover",
                 placeholder="",
                 image_path=self._track_cover_path(track),
-                link_text="",
+                link_text="选歌",
             )
-            self.album_tile.card.setToolTip("点击选择歌曲")
+            self.album_tile.card.setToolTip("点击封面查看歌词，点“选歌”更换当前歌曲")
         else:
             self.album_tile.set_content(
                 overline="正在播放",
@@ -3082,9 +3118,9 @@ class MainWindow(QMainWindow):
                 kind="cover",
                 placeholder="",
                 image_path=None,
-                link_text="",
+                link_text="选歌",
             )
-            self.album_tile.card.setToolTip("点击选择歌曲")
+            self.album_tile.card.setToolTip("点击封面查看歌词，点“选歌”选择歌曲")
 
         if source is not None:
             self.source_tile.set_content(
@@ -3119,6 +3155,7 @@ class MainWindow(QMainWindow):
         self._update_target_tile()
         self._update_rig_warning()
         self._update_stage_status()
+        self._reload_lyrics()
 
     def _stage_target_id(self) -> int | None:
         if self._current_track is None or not self._segments:
@@ -3227,6 +3264,44 @@ class MainWindow(QMainWindow):
         track_id = dialog.selected_track_id()
         if track_id is not None:
             self._play_track_from_library(track_id)
+
+    def _toggle_lyrics_view(self, _checked: bool = False) -> None:
+        if self._lyrics_visible:
+            self._show_album_from_lyrics()
+        else:
+            self._lyrics_visible = True
+            self._reload_lyrics()
+            self.stage_stack.setCurrentWidget(self.lyrics_view)
+            self.lyrics_view.setFocus(Qt.FocusReason.MouseFocusReason)
+
+    def _show_album_from_lyrics(self) -> None:
+        self._lyrics_visible = False
+        if hasattr(self, "stage_stack"):
+            self.stage_stack.setCurrentWidget(self._stage_tiles)
+        if hasattr(self, "album_tile"):
+            self.album_tile.card.setFocus(Qt.FocusReason.MouseFocusReason)
+
+    def _reload_lyrics(self) -> None:
+        if not hasattr(self, "lyrics_view"):
+            return
+        track = self._current_track
+        resolved = self.lyrics_manager.resolve(track) if track is not None else None
+        self._resolved_lyrics = resolved
+        self.lyrics_view.set_content(
+            resolved,
+            track_id=track.id if track is not None else None,
+            title=track.title if track is not None else "",
+            artist=track.artist if track is not None else "",
+            cover_path=self._track_cover_path(track) if track is not None else None,
+            dwell_ms=self._lyrics_dwell_ms,
+        )
+        if track is not None:
+            position = self.player.position_ms if self.player.ready else self._playhead_ms
+            self.lyrics_view.set_position(position)
+
+    def _on_lyrics_changed(self, track_id: int) -> None:
+        if self._current_track is not None and self._current_track.id == int(track_id):
+            self._reload_lyrics()
 
     def _play_track_from_library(self, track_id: int) -> None:
         if self._track_by_id(track_id) is None:
@@ -3564,6 +3639,10 @@ class MainWindow(QMainWindow):
             default_cover_path=str(self._default_cover_path) if self._default_cover_path else None,
             prefetch_previous=self._prefetch_previous,
             prefetch_next=self._prefetch_next,
+            kaomoji_dwell_ms=self._lyrics_dwell_ms,
+            lyrics_manager=self.lyrics_manager,
+            tracks=self._all_tracks,
+            current_track_id=self._current_track.id if self._current_track is not None else None,
             parent=self,
         )
         dialog.accepted.connect(lambda dialog=dialog: self._apply_settings_dialog(dialog))
@@ -3624,6 +3703,14 @@ class MainWindow(QMainWindow):
         while len(self._prefetch_cache) > self._prefetch_capacity():
             self._prefetch_cache.popitem(last=False)
         self._schedule_prefetch()
+        dwell_ms = dialog.lyrics_values()
+        self._lyrics_dwell_ms = max(
+            KAOMOJI_DWELL_MIN_MS, min(KAOMOJI_DWELL_MAX_MS, int(dwell_ms))
+        )
+        self.settings.setValue("lyrics/kaomoji_dwell_ms", self._lyrics_dwell_ms)
+        self.settings.sync()
+        self.lyrics_view.set_kaomoji_dwell(self._lyrics_dwell_ms)
+        self._reload_lyrics()
         self.update()
         self._set_status("设置已应用")
         self._show_page("player")
@@ -4226,6 +4313,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("ui/sidebar_visible", self._sidebar_expanded)
         self.settings.sync()
         self._timer.stop()
+        if hasattr(self, "lyrics_view"):
+            self.lyrics_view.stop_animation()
         self._latest_job_id += 1
         self.prefetch_controller.cancel()
         try:
