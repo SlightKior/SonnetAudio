@@ -9,14 +9,12 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QComboBox,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFontComboBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSpinBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -34,6 +32,7 @@ from .theme import (
     _theme_palette,
     style_combo_popup,
 )
+from .widgets import TriangleDoubleSpinBox, TriangleSpinBox
 
 
 class SettingsDialog(FramelessDialog):
@@ -117,7 +116,7 @@ class SettingsDialog(FramelessDialog):
         style_combo_popup(self.font_combo)
         font_layout.addRow("界面字体", self.font_combo)
 
-        self.font_size = QSpinBox()
+        self.font_size = TriangleSpinBox()
         self.font_size.setRange(MIN_FONT_SIZE, MAX_FONT_SIZE)
         self.font_size.setValue(font_size)
         self.font_size.setSuffix(" px")
@@ -217,7 +216,7 @@ class SettingsDialog(FramelessDialog):
         channel_title.setObjectName("SideTitle")
         channel_form.addRow(channel_title)
 
-        self.balance_spin = QDoubleSpinBox()
+        self.balance_spin = TriangleDoubleSpinBox()
         self.balance_spin.setRange(-100.0, 100.0)
         self.balance_spin.setDecimals(0)
         self.balance_spin.setSingleStep(5.0)
@@ -226,7 +225,7 @@ class SettingsDialog(FramelessDialog):
         self.balance_spin.setToolTip("负数偏左耳，正数偏右耳，0 为居中")
         channel_form.addRow("左右平衡", self.balance_spin)
 
-        self.left_trim_spin = QDoubleSpinBox()
+        self.left_trim_spin = TriangleDoubleSpinBox()
         self.left_trim_spin.setRange(-12.0, 12.0)
         self.left_trim_spin.setDecimals(1)
         self.left_trim_spin.setSingleStep(0.5)
@@ -234,7 +233,7 @@ class SettingsDialog(FramelessDialog):
         self.left_trim_spin.setValue(float(left_trim_db))
         channel_form.addRow("左耳微调", self.left_trim_spin)
 
-        self.right_trim_spin = QDoubleSpinBox()
+        self.right_trim_spin = TriangleDoubleSpinBox()
         self.right_trim_spin.setRange(-12.0, 12.0)
         self.right_trim_spin.setDecimals(1)
         self.right_trim_spin.setSingleStep(0.5)
@@ -303,12 +302,12 @@ class SettingsDialog(FramelessDialog):
         prefetch_title = QLabel("后台预渲染上一首和下一首")
         prefetch_title.setObjectName("SideTitle")
         prefetch_form.addRow(prefetch_title)
-        self.prefetch_previous_spin = QSpinBox()
+        self.prefetch_previous_spin = TriangleSpinBox()
         self.prefetch_previous_spin.setRange(0, 3)
         self.prefetch_previous_spin.setSuffix(" 首")
         self.prefetch_previous_spin.setValue(max(0, min(3, int(prefetch_previous))))
         prefetch_form.addRow("预渲染上一首", self.prefetch_previous_spin)
-        self.prefetch_next_spin = QSpinBox()
+        self.prefetch_next_spin = TriangleSpinBox()
         self.prefetch_next_spin.setRange(0, 3)
         self.prefetch_next_spin.setSuffix(" 首")
         self.prefetch_next_spin.setValue(max(0, min(3, int(prefetch_next))))

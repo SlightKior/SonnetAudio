@@ -541,17 +541,6 @@
       "h3_percent": null,
       "description": "耳机线-金银合金：清亮而细腻。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
     },
-    "headphone_bright": {
-      "tone_db": [
-        -0.15,
-        0.0,
-        0.65
-      ],
-      "extra_peaks": [],
-      "h2_percent": null,
-      "h3_percent": null,
-      "description": "耳机线-亮银：清亮、空气感。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
-    },
     "headphone_direct": {
       "tone_db": [
         0,
@@ -607,17 +596,6 @@
       "h3_percent": null,
       "description": "耳机线-无氧铜：暖润、平衡。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
     },
-    "headphone_silk": {
-      "tone_db": [
-        0.05,
-        0.1,
-        -0.4
-      ],
-      "extra_peaks": [],
-      "h2_percent": null,
-      "h3_percent": null,
-      "description": "耳机线-柔丝：顺滑，5 kHz 附近轻柔收敛。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
-    },
     "headphone_silver": {
       "tone_db": [
         -0.25,
@@ -640,28 +618,6 @@
       "h3_percent": null,
       "description": "耳机线-镀银铜：清爽、略亮。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
     },
-    "headphone_vintage": {
-      "tone_db": [
-        0.65,
-        0.4,
-        -0.6
-      ],
-      "extra_peaks": [],
-      "h2_percent": null,
-      "h3_percent": null,
-      "description": "耳机线-复古铜线：厚暖、高频柔化。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
-    },
-    "headphone_warm": {
-      "tone_db": [
-        0.55,
-        0.3,
-        -0.25
-      ],
-      "extra_peaks": [],
-      "h2_percent": null,
-      "h3_percent": null,
-      "description": "耳机线-暖铜：暖厚、耐听。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
-    },
     "interconnect_alloy": {
       "tone_db": [
         -0.1,
@@ -672,17 +628,6 @@
       "h2_percent": null,
       "h3_percent": null,
       "description": "模拟线-金银合金：清亮而细腻。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
-    },
-    "interconnect_bright": {
-      "tone_db": [
-        -0.2,
-        0.0,
-        0.7
-      ],
-      "extra_peaks": [],
-      "h2_percent": null,
-      "h3_percent": null,
-      "description": "模拟线-亮银：清亮、空气感。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
     },
     "interconnect_direct": {
       "tone_db": [
@@ -739,17 +684,6 @@
       "h3_percent": null,
       "description": "模拟线-无氧铜：暖润、平衡。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
     },
-    "interconnect_silk": {
-      "tone_db": [
-        0.0,
-        0.1,
-        -0.4
-      ],
-      "extra_peaks": [],
-      "h2_percent": null,
-      "h3_percent": null,
-      "description": "模拟线-柔丝：顺滑，5 kHz 附近轻柔收敛。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
-    },
     "interconnect_silver": {
       "tone_db": [
         -0.3,
@@ -771,28 +705,6 @@
       "h2_percent": null,
       "h3_percent": null,
       "description": "模拟线-镀银铜：清爽、略亮。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
-    },
-    "interconnect_vintage": {
-      "tone_db": [
-        0.7,
-        0.4,
-        -0.7
-      ],
-      "extra_peaks": [],
-      "h2_percent": null,
-      "h3_percent": null,
-      "description": "模拟线-复古铜线：厚暖、高频柔化。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
-    },
-    "interconnect_warm": {
-      "tone_db": [
-        0.6,
-        0.3,
-        -0.3
-      ],
-      "extra_peaks": [],
-      "h2_percent": null,
-      "h3_percent": null,
-      "description": "模拟线-暖铜：暖厚、耐听。 这是线材风格化趣味预设，不是电气仿真或实测结论。"
     },
     "interconnect_xlr": {
       "tone_db": [

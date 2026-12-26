@@ -58,6 +58,7 @@ from merodita.paths import AppPaths, package_asset
 from merodita.rendering import CurveRef, RenderEngine, RenderRequest, render_request_key
 from merodita.rendering import RenderCancelled
 from merodita.ui.device_page import DeviceSimulationPage
+from merodita.ui.device_page import CUSTOM_PRESET_ID
 from merodita.ui.device_artwork import (
     ARTWORK_HEIGHT,
     ARTWORK_WIDTH,
@@ -114,18 +115,34 @@ def _request(track_path: Path, device_chain: DeviceChainSettings | None = None) 
     )
 
 
-def test_catalog_covers_all_96_assets_with_separate_profiles() -> None:
+REMOVED_CABLE_IDS = {
+    "interconnect_vintage",
+    "interconnect_silk",
+    "interconnect_warm",
+    "interconnect_bright",
+    "headphone_vintage",
+    "headphone_silk",
+    "headphone_warm",
+    "headphone_bright",
+}
+
+
+def test_catalog_covers_all_88_assets_with_removed_cables_excluded() -> None:
     catalog = load_device_catalog()
-    assert catalog.count == 96
+    assert catalog.count == 88
     assert {slot: len(catalog.options(slot)) for slot in DEVICE_SLOTS} == {
         "source": 10,
         "digital": 7,
         "dac": 19,
-        "interconnect": 13,
+        "interconnect": 9,
         "amp": 35,
-        "headphone": 12,
+        "headphone": 8,
     }
-    assert sum(len(catalog.options(slot)) for slot in DEVICE_SLOTS) == 96
+    assert sum(len(catalog.options(slot)) for slot in DEVICE_SLOTS) == 88
+    assert not (set(item.id for item in catalog.items) & REMOVED_CABLE_IDS)
+    for slot in ("interconnect", "headphone"):
+        names = {item.name for item in catalog.options(slot)}
+        assert not ({"柔丝", "暖铜", "亮银", "复古铜线"} & names)
     # All opamp and tube illustrations are entries in the fifth (amp) slot,
     # not extra signal stages.
     amp_groups = {item.group for item in catalog.options("amp")}
@@ -287,6 +304,7 @@ def test_custom_preset_crud_persists_and_builtins_are_readonly(tmp_path: Path) -
 
 def test_builtin_presets_match_the_supplied_flavour_table() -> None:
     by_id = {preset.id: preset for preset in builtin_presets()}
+    catalog = load_device_catalog()
     assert [p.name for p in builtin_presets()] == [
         "全链直通",
         "琥珀人声",
@@ -300,14 +318,14 @@ def test_builtin_presets_match_the_supplied_flavour_table() -> None:
         "amber_voice": {
             "source": ("source_cd", 45),
             "dac": ("dac_tda1541a", 60),
-            "interconnect": ("interconnect_warm", 25),
-            "amp": ("tube_single_ended", 65),
-            "headphone": ("headphone_silk", 20),
+                "interconnect": ("interconnect_ofc", 25),
+                "amp": ("tube_single_ended", 65),
+                "headphone": ("headphone_ofc", 20),
         },
         "vinyl_night": {
             "source": ("source_vinyl", 75),
             "amp": ("amp_a_discrete", 55),
-            "headphone": ("headphone_bright", 30),
+                "headphone": ("headphone_silver", 30),
         },
         "clear_strings": {
             "dac": ("dac_cs43198", 75),
@@ -323,7 +341,7 @@ def test_builtin_presets_match_the_supplied_flavour_table() -> None:
         "tape_dusk": {
             "source": ("source_reel", 60),
             "dac": ("dac_r2r_nos", 45),
-            "interconnect": ("interconnect_bright", 30),
+                "interconnect": ("interconnect_silver", 30),
             "amp": ("amp_ab_opamp", 50),
         },
         "midnight_jazz": {
@@ -340,6 +358,7 @@ def test_builtin_presets_match_the_supplied_flavour_table() -> None:
         for slot_name, (item_id, percent) in values.items():
             slot = chain.slot(slot_name)
             assert slot.item_id == item_id
+            assert catalog.get(item_id) is not None
             assert abs(slot.intensity - percent / 100.0) < 1e-9
             assert slot.bypassed is False
         # Every builtin uses a truly transparent digital line.
@@ -433,7 +452,7 @@ def test_computed_curve_matches_actual_linear_filter_response(sample_rate: int) 
         default_chain(enabled=True)
         .with_slot("source", DeviceSlotSettings("source_cd", 0.7))
         .with_slot("dac", DeviceSlotSettings("dac_pcm1704", 0.8))
-        .with_slot("headphone", DeviceSlotSettings("headphone_silk", 0.5))
+        .with_slot("headphone", DeviceSlotSettings("headphone_ofc", 0.5))
     )
     frequencies = np.asarray([20.0, 90.0, 900.0, 2000.0, 8000.0, 16000.0, 20000.0])
     calculated = device_chain_curve_db(chain, sample_rate, frequencies, catalog)
@@ -610,7 +629,8 @@ def test_device_page_preset_apply_draft_and_render_state(tmp_path: Path) -> None
     assert page.applied_chain.enabled is False
     assert page.card_status() == ("未启用", False)
     assert page.selected_slot == "source"
-    assert page.preset_combo.count() == 7
+    assert page.preset_combo.count() == 8
+    assert page.preset_combo.itemText(page.preset_combo.findData(CUSTOM_PRESET_ID)) == "自定义"
     assert page.apply_button.isEnabled() is False
 
     page.preset_combo.setCurrentIndex(page.preset_combo.findData("amber_voice"))
@@ -672,6 +692,107 @@ def test_device_cards_are_keyboard_selectable(tmp_path: Path) -> None:
     app.processEvents()
 
 
+def test_device_icon_needs_one_click_for_settings_and_a_second_to_choose(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    page = DeviceSimulationPage(tmp_path / "device_chain.json")
+    page.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    page.show()
+    app.processEvents()
+    popups: list[str] = []
+    page.selector_combo.showPopup = lambda: popups.append(page.selected_slot)
+
+    # The initial selection does not count as a click.  The first click on
+    # any artwork activates its settings; the next click on that same
+    # artwork opens the device chooser.
+    QTest.mouseClick(page.cards["digital"].artwork, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert page.selected_slot == "digital"
+    assert page.slot_heading.text().endswith("数字线")
+    assert not popups
+    QTest.mouseClick(page.cards["digital"].artwork, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert popups == ["digital"]
+
+    QTest.mouseClick(page.cards["source"].artwork, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert page.selected_slot == "source"
+    assert popups == ["digital"]
+    QTest.mouseClick(page.cards["source"].artwork, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert popups == ["digital", "source"]
+    assert "再次单击选择设备" in page.cards["source"].artwork.toolTip()
+    page.close()
+    page.deleteLater()
+    app.processEvents()
+
+
+def test_explicit_custom_choice_is_always_available_and_keeps_the_draft(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    page = DeviceSimulationPage(tmp_path / "device_chain.json")
+    custom_index = page.preset_combo.findData(CUSTOM_PRESET_ID)
+    assert custom_index >= 0
+    assert page.preset_combo.itemText(custom_index) == "自定义"
+
+    page.preset_combo.setCurrentIndex(page.preset_combo.findData("amber_voice"))
+    app.processEvents()
+    draft = page.draft_chain
+    assert page.selected_preset_id == "amber_voice"
+    page.preset_combo.setCurrentIndex(custom_index)
+    app.processEvents()
+    assert page.selected_preset_id is None
+    assert page.draft_chain == draft
+    assert page.preset_combo.currentData() == CUSTOM_PRESET_ID
+    assert not page.rename_button.isEnabled()
+    assert not page.delete_button.isEnabled()
+    assert page.save_state_label.text() == "自定义搭配，另存后保留"
+
+    page.new_draft()
+    assert page.preset_combo.currentData() == CUSTOM_PRESET_ID
+    assert page.draft_chain == default_chain(enabled=False)
+    page.deleteLater()
+    app.processEvents()
+
+
+def test_removed_cable_ids_from_an_older_saved_chain_fall_back_safely(
+    tmp_path: Path,
+) -> None:
+    catalog = load_device_catalog()
+    path = tmp_path / "device_chain.json"
+    raw = {
+        "schema_version": DEVICE_SCHEMA_VERSION,
+        "applied_chain": {
+            "enabled": True,
+            "slots": {
+                "interconnect": {"item_id": "interconnect_warm", "intensity": 0.4},
+                "headphone": {"item_id": "headphone_bright", "intensity": 0.3},
+            },
+        },
+        "custom_presets": [
+            {
+                "id": "custom-old-cables",
+                "name": "旧搭配",
+                "chain": {
+                    "enabled": True,
+                    "slots": {
+                        "interconnect": {"item_id": "interconnect_silk"},
+                        "headphone": {"item_id": "headphone_vintage"},
+                    },
+                },
+            }
+        ],
+    }
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    loaded = load_device_state(path, catalog)
+    assert loaded.applied_chain.slot("interconnect").item_id == "interconnect_direct"
+    assert loaded.applied_chain.slot("headphone").item_id == "headphone_direct"
+    assert loaded.custom_presets[0].chain.slot("interconnect").item_id == "interconnect_direct"
+    assert loaded.custom_presets[0].chain.slot("headphone").item_id == "headphone_direct"
+
+
 def test_device_page_custom_presets_are_readonly_safe_and_draft_is_not_persisted(tmp_path: Path) -> None:
     app = _app()
     path = tmp_path / "device_chain.json"
@@ -722,7 +843,7 @@ def test_device_page_custom_presets_are_readonly_safe_and_draft_is_not_persisted
 def test_device_page_has_all_options_and_advanced_amp_filters(tmp_path: Path) -> None:
     app = _app()
     page = DeviceSimulationPage(tmp_path / "device_chain.json")
-    counts = {"source": 10, "digital": 7, "dac": 19, "interconnect": 13, "amp": 35, "headphone": 12}
+    counts = {"source": 10, "digital": 7, "dac": 19, "interconnect": 9, "amp": 35, "headphone": 8}
     for slot_name, count in counts.items():
         page._on_card_selected(slot_name)
         app.processEvents()

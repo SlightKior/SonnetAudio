@@ -374,6 +374,9 @@ QWidget#TopBar QPushButton#PluginNavButton {
 }
 QWidget#TopBar QPushButton#PluginNavButton:hover,
 QWidget#TopBar QPushButton#PluginNavButton:checked { color: @accent; }
+QWidget#TopBar QPushButton#TopBarButton:checked {
+    color: @accent; font-weight: 700; border-bottom: 2px solid @accent;
+}
 QWidget#Sidebar QPushButton#CurveLink, QWidget#TopBar QPushButton#TopBarButton:hover,
 QWidget#TopBar QPushButton#AccentButton:hover, QWidget#TopBar QPushButton#SidebarToggle:hover { color: @accent; }
 QWidget#Sidebar QPushButton#CurveLink:disabled { color: @muted; }
@@ -404,8 +407,6 @@ QPushButton:disabled, QPushButton#GhostButton:disabled, QPushButton#AccentButton
 }
 QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-color: @accent; }
 QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { background: @glow; }
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { border-bottom-color: @ink; }
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { border-top-color: @ink; }
 QMenu, QMenu::item, QComboBox QAbstractItemView, QComboBox QAbstractItemView::item { background: @base; color: @ink; }
 QMenu::item:selected { background: @accent; color: @base; }
 QComboBox QAbstractItemView::item:selected { background: @accent; color: @base; }
@@ -454,8 +455,6 @@ QPushButton:disabled, QPushButton#GhostButton:disabled, QPushButton#AccentButton
 QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-color: @accent; }
 QMenu, QComboBox QAbstractItemView, QComboBox QAbstractItemView::item { background: white; color: @ink; }
 QComboBox QAbstractItemView::item:selected { background: @accent; color: white; }
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { border-bottom-color: @ink; }
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { border-top-color: @ink; }
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background: rgba(63,78,104,76); }
 QSlider::handle:horizontal { background: @accent; }
 QFrame#PluginRail, QFrame#PluginPanel {
@@ -485,8 +484,6 @@ QPushButton#PlayButton, QMenu::item:selected, QComboBox QAbstractItemView::item:
     color: white; background: @accent;
 }
 QPushButton#WindowCloseButton:hover { color: white; }
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { border-bottom-color: @ink; }
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { border-top-color: @ink; }
 QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox, QKeySequenceEdit { selection-color: white; }
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background: @muted; }
 """
@@ -813,6 +810,11 @@ QPushButton#TopBarButton:hover {
     background: #1A3550;
     border-color: #7C9CC0;
 }
+QPushButton#TopBarButton:checked {
+    background: #7C9CC0;
+    color: #0F2236;
+    border-color: #7C9CC0;
+}
 
 QPushButton#SidebarToggle {
     background: transparent;
@@ -976,18 +978,6 @@ QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
     width: 16px;
     border: none;
     background: #C6D7E8;
-}
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
-    width: 8px; height: 8px;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-bottom: 5px solid #1A3550;
-}
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
-    width: 8px; height: 8px;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-top: 5px solid #1A3550;
 }
 QSlider::groove:horizontal {
     height: 4px;

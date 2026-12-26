@@ -1,7 +1,7 @@
-﻿#pragma codepage 65001
+#pragma codepage 65001
 
 #define AppName "Merodita 云试听"
-#define AppVersion "3.2.1"
+#define AppVersion "3.3.0"
 #define AppPublisher "Merodita"
 #define AppExeName "Merodita.exe"
 
@@ -49,6 +49,18 @@ Source: "..\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\USER_GUIDE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\merodita\assets\icon.ico"; DestDir: "{app}"; DestName: "Merodita.ico"; Flags: ignoreversion
 Source: "..\LICENSES\*"; DestDir: "{app}\LICENSES"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; 3.3.0 removed these eight cable flavours.  Delete stale files from an
+; in-place upgrade so the installed catalog and source catalog match.
+Type: files; Name: "{app}\_internal\merodita\assets\devices\headphone\bright.svg"
+Type: files; Name: "{app}\_internal\merodita\assets\devices\headphone\silk.svg"
+Type: files; Name: "{app}\_internal\merodita\assets\devices\headphone\vintage.svg"
+Type: files; Name: "{app}\_internal\merodita\assets\devices\headphone\warm.svg"
+Type: files; Name: "{app}\_internal\merodita\assets\devices\interconnect\bright.svg"
+Type: files; Name: "{app}\_internal\merodita\assets\devices\interconnect\silk.svg"
+Type: files; Name: "{app}\_internal\merodita\assets\devices\interconnect\vintage.svg"
+Type: files; Name: "{app}\_internal\merodita\assets\devices\interconnect\warm.svg"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\Merodita.ico"; WorkingDir: "{app}"

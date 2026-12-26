@@ -67,36 +67,53 @@ def test_main_window_browse_and_switch_style(tmp_path, monkeypatch):
         win._all_tracks = repo.list_tracks()
         win._queue_ids = [b.id, b.id]
         win._save_queue_state()
-        def folders(d):
-            assert d.select_folder(root, str(sub))
-            d._finish('browse')
-            return QDialog.Accepted
-        monkeypatch.setattr(ui.FolderBrowser, 'exec', folders)
+
+        # Folder browsing is now an in-window page, not a modal dialog.
         win._browse_folders()
+        app.processEvents()
+        dialog = win.content_stack.currentWidget()
+        assert isinstance(dialog, ui.FolderBrowser)
+        assert win._current_page == "folders"
+        assert not dialog.isWindow()
+        assert dialog.window_bar.close_button.text() == "返回主界面"
+        assert dialog.select_folder(root, str(sub))
+        dialog._finish('browse')
+        app.processEvents()
         assert [t.id for t in win._tracks] == [a.id]
         assert win._queue_ids == [b.id, b.id]
+        assert win.content_stack.currentWidget() is win.player_page
         win._browser_playback('append', [a.id])
         assert win._queue_ids == [b.id, b.id, a.id]
-        def playlists(d):
-            d.lists.setCurrentRow(0)
-            d._finish('browse', [])
-            return QDialog.Accepted
-        monkeypatch.setattr(ui.PlaylistBrowser, 'exec', playlists)
+
         win._browse_playlists()
+        app.processEvents()
+        dialog = win.content_stack.currentWidget()
+        assert isinstance(dialog, ui.PlaylistBrowser)
+        assert win._current_page == "playlists"
+        assert not dialog.isWindow()
+        dialog.lists.setCurrentRow(0)
+        dialog._finish('browse', [])
+        app.processEvents()
         assert not win._folder_root and len(win._tracks) == 2
         assert win._queue_ids == [b.id, b.id, a.id]
+        assert win.content_stack.currentWidget() is win.player_page
+
         for style in ('classic', 'modern'):
-            def choose(d):
-                d.style_combo.setCurrentIndex(d.style_combo.findData(style))
-                d.theme_combo.setCurrentIndex(d.theme_combo.findData('blue'))
-                return QDialog.Accepted
-            monkeypatch.setattr(ui.SettingsDialog, 'exec', choose)
             win._open_settings()
+            app.processEvents()
+            dialog = win.content_stack.currentWidget()
+            assert isinstance(dialog, ui.SettingsDialog)
+            assert not dialog.isWindow()
+            assert win._current_page == "settings"
+            dialog.style_combo.setCurrentIndex(dialog.style_combo.findData(style))
+            dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData('blue'))
+            dialog.accept()
             app.processEvents()
             assert load_ui_style(paths.settings_path) == style
             assert load_ui_theme(paths.settings_path) == 'blue'
             assert bool(COLORS.get('mist')) == (style == 'modern')
             assert win._footer_controls.indexOf(win.time_label) == (0 if style == 'modern' else 3)
+            assert win.content_stack.currentWidget() is win.player_page
     finally:
         win.close()
         app.processEvents()

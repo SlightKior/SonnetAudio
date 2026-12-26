@@ -156,30 +156,6 @@
       "file": "interconnect/graphene.svg"
     },
     {
-      "id": "interconnect_vintage",
-      "group": "interconnect",
-      "name": "复古铜线",
-      "file": "interconnect/vintage.svg"
-    },
-    {
-      "id": "interconnect_silk",
-      "group": "interconnect",
-      "name": "柔丝",
-      "file": "interconnect/silk.svg"
-    },
-    {
-      "id": "interconnect_warm",
-      "group": "interconnect",
-      "name": "暖铜",
-      "file": "interconnect/warm.svg"
-    },
-    {
-      "id": "interconnect_bright",
-      "group": "interconnect",
-      "name": "亮银",
-      "file": "interconnect/bright.svg"
-    },
-    {
       "id": "headphone_ofc",
       "group": "headphone",
       "name": "无氧铜 OFC",
@@ -220,30 +196,6 @@
       "group": "headphone",
       "name": "石墨烯风格",
       "file": "headphone/graphene.svg"
-    },
-    {
-      "id": "headphone_vintage",
-      "group": "headphone",
-      "name": "复古铜线",
-      "file": "headphone/vintage.svg"
-    },
-    {
-      "id": "headphone_silk",
-      "group": "headphone",
-      "name": "柔丝",
-      "file": "headphone/silk.svg"
-    },
-    {
-      "id": "headphone_warm",
-      "group": "headphone",
-      "name": "暖铜",
-      "file": "headphone/warm.svg"
-    },
-    {
-      "id": "headphone_bright",
-      "group": "headphone",
-      "name": "亮银",
-      "file": "headphone/bright.svg"
     },
     {
       "id": "interconnect_xlr",

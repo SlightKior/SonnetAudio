@@ -75,6 +75,7 @@ class FolderBrowser(FramelessDialog):
         layout.setContentsMargins(22, 16, 22, 18)
         layout.setSpacing(14)
         bar = WindowBar(self, "文件夹", "按目录浏览音乐库，包含所选目录下的所有子目录。")
+        self.window_bar = bar
         self.attach_window_bar(bar)
         layout.addWidget(bar)
         split = QSplitter(Qt.Horizontal)

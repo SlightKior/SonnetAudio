@@ -20,7 +20,10 @@ logger = logging.getLogger(__name__)
 
 DEVICE_SCHEMA_VERSION = 1
 DEVICE_ALGORITHM_VERSION = 1
-DEVICE_PROFILE_VERSION = 1
+# 3.3.0 removed eight cable flavours from the catalog.  Bump the profile
+# version so render caches created with the old flavour table cannot be
+# reused after the built-in presets are updated.
+DEVICE_PROFILE_VERSION = 2
 MAX_GLOBAL_STRENGTH = 1.5
 MAX_TRIM_DB = 6.0
 MAX_PRESET_NAME = 48
@@ -137,9 +140,9 @@ def _builtin_specs() -> tuple[dict, ...]:
             "values": {
                 "source": ("source_cd", 0.45),
                 "dac": ("dac_tda1541a", 0.60),
-                "interconnect": ("interconnect_warm", 0.25),
+                "interconnect": ("interconnect_ofc", 0.25),
                 "amp": ("tube_single_ended", 0.65),
-                "headphone": ("headphone_silk", 0.20),
+                "headphone": ("headphone_ofc", 0.20),
             },
         },
         {
@@ -148,7 +151,7 @@ def _builtin_specs() -> tuple[dict, ...]:
             "values": {
                 "source": ("source_vinyl", 0.75),
                 "amp": ("amp_a_discrete", 0.55),
-                "headphone": ("headphone_bright", 0.30),
+                "headphone": ("headphone_silver", 0.30),
             },
         },
         {
@@ -176,7 +179,7 @@ def _builtin_specs() -> tuple[dict, ...]:
             "values": {
                 "source": ("source_reel", 0.60),
                 "dac": ("dac_r2r_nos", 0.45),
-                "interconnect": ("interconnect_bright", 0.30),
+                "interconnect": ("interconnect_silver", 0.30),
                 "amp": ("amp_ab_opamp", 0.50),
             },
         },

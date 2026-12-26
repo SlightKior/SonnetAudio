@@ -6,7 +6,6 @@ from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -29,6 +28,7 @@ from ..manual_eq import (
     default_manual_eq,
 )
 from .theme import style_combo_popup
+from .widgets import TriangleDoubleSpinBox
 
 
 class ManualEqPanel(QFrame):
@@ -39,7 +39,9 @@ class ManualEqPanel(QFrame):
         self.setObjectName("Panel")
         self._updating = True
         self._bands: list[PeqBand] = list((eq or default_manual_eq()).bands)
-        self._band_rows: list[tuple[QLabel, QComboBox, QDoubleSpinBox, QDoubleSpinBox]] = []
+        self._band_rows: list[
+            tuple[QLabel, QComboBox, TriangleDoubleSpinBox, TriangleDoubleSpinBox]
+        ] = []
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(320)
@@ -80,7 +82,7 @@ class ManualEqPanel(QFrame):
         preamp_label = QLabel("预增益")
         preamp_label.setObjectName("SideMuted")
         preamp_row.addWidget(preamp_label)
-        self.preamp_spin = QDoubleSpinBox()
+        self.preamp_spin = TriangleDoubleSpinBox()
         self.preamp_spin.setRange(PREAMP_MIN_DB, PREAMP_MAX_DB)
         self.preamp_spin.setDecimals(1)
         self.preamp_spin.setSingleStep(0.5)
@@ -114,7 +116,7 @@ class ManualEqPanel(QFrame):
             style_combo_popup(type_combo)
             type_combo.currentIndexChanged.connect(self._on_changed)
             grid.addWidget(type_combo, index + 1, 1)
-            gain_spin = QDoubleSpinBox()
+            gain_spin = TriangleDoubleSpinBox()
             gain_spin.setRange(GAIN_MIN_DB, GAIN_MAX_DB)
             gain_spin.setDecimals(1)
             gain_spin.setSingleStep(0.5)
@@ -123,7 +125,7 @@ class ManualEqPanel(QFrame):
             gain_spin.setToolTip("增益（dB）")
             gain_spin.valueChanged.connect(self._on_changed)
             grid.addWidget(gain_spin, index + 1, 2)
-            q_spin = QDoubleSpinBox()
+            q_spin = TriangleDoubleSpinBox()
             q_spin.setRange(Q_MIN, Q_MAX)
             q_spin.setDecimals(2)
             q_spin.setSingleStep(0.1)

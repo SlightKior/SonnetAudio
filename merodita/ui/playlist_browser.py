@@ -43,6 +43,7 @@ def _layout(dialog, title):
     root.setContentsMargins(20, 16, 20, 18)
     root.setSpacing(14)
     bar = WindowBar(dialog, title)
+    dialog.window_bar = bar
     dialog.attach_window_bar(bar)
     for button in bar.findChildren(QPushButton):
         button.setAutoDefault(False)
@@ -243,7 +244,7 @@ class PlaylistBrowser(FramelessDialog):
         for button in (self.play, self.play_selected, self.append):
             actions.addWidget(button)
         actions.addStretch()
-        actions.addWidget(_button("在主界面打开", lambda: self._finish("browse", [])))
+        actions.addWidget(_button("打开并返回", lambda: self._finish("browse", [])))
         content.addLayout(actions)
         self.lists.currentItemChanged.connect(self._open)
         self.songs.table.doubleClicked.connect(self._play_one)

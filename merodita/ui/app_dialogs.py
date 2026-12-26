@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox as QtMessageBox,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -101,6 +102,24 @@ class WindowBar(QWidget):
             self.max_button.setText("□")
             self.max_button.setToolTip("最大化")
 
+    def embed_as_page(self, back_text: str = "返回主界面") -> None:
+        """Turn a dialog window bar into an in-window page header."""
+
+        self.min_button.hide()
+        self.max_button.hide()
+        self.close_button.setText(back_text)
+        self.close_button.setToolTip("返回主界面")
+        self.close_button.setAccessibleName(back_text)
+        self.close_button.setObjectName("GhostButton")
+        self.close_button.setMinimumWidth(0)
+        self.close_button.setMaximumWidth(16777215)
+        self.close_button.setAutoDefault(False)
+        style = self.close_button.style()
+        if style is not None:
+            style.unpolish(self.close_button)
+            style.polish(self.close_button)
+        self.close_button.update()
+
 
 class FramelessDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -110,6 +129,15 @@ class FramelessDialog(QDialog):
 
     def attach_window_bar(self, bar: WindowBar) -> None:
         self._window_bar = bar
+
+    def embed_as_page(self, back_text: str = "返回主界面") -> None:
+        """Prepare this dialog to live inside the main content stack."""
+
+        self.setModal(False)
+        self.setMinimumSize(0, 0)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        if self._window_bar is not None:
+            self._window_bar.embed_as_page(back_text)
 
     def changeEvent(self, event) -> None:
         if event.type() == QEvent.WindowStateChange and self._window_bar is not None:

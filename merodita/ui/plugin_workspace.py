@@ -6,7 +6,6 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
-    QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -31,6 +30,7 @@ from ..audio_fx import (
 )
 from .theme import style_combo_popup
 from .device_page import DeviceSimulationPage
+from .widgets import TriangleDoubleSpinBox
 
 
 def _repolish(widget: QWidget) -> None:
@@ -185,7 +185,7 @@ class CrossfeedPage(QFrame):
         level_column.setSpacing(5)
         level_label = QLabel("交叉电平")
         level_label.setObjectName("PluginFieldLabel")
-        self.level_spin = QDoubleSpinBox()
+        self.level_spin = TriangleDoubleSpinBox()
         self.level_spin.setRange(-30.0, 0.0)
         self.level_spin.setDecimals(1)
         self.level_spin.setSingleStep(0.5)
@@ -199,7 +199,7 @@ class CrossfeedPage(QFrame):
         delay_column.setSpacing(5)
         delay_label = QLabel("延迟")
         delay_label.setObjectName("PluginFieldLabel")
-        self.delay_spin = QDoubleSpinBox()
+        self.delay_spin = TriangleDoubleSpinBox()
         self.delay_spin.setRange(0.0, 2.0)
         self.delay_spin.setDecimals(2)
         self.delay_spin.setSingleStep(0.05)
@@ -212,7 +212,7 @@ class CrossfeedPage(QFrame):
         cutoff_column.setSpacing(5)
         cutoff_label = QLabel("低通截止")
         cutoff_label.setObjectName("PluginFieldLabel")
-        self.cutoff_spin = QDoubleSpinBox()
+        self.cutoff_spin = TriangleDoubleSpinBox()
         self.cutoff_spin.setRange(500.0, 20000.0)
         self.cutoff_spin.setDecimals(0)
         self.cutoff_spin.setSingleStep(100.0)

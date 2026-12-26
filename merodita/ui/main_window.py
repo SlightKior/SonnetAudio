@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDialog,
-    QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -41,7 +40,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
-    QSpinBox,
     QSystemTrayIcon,
     QStackedWidget,
     QVBoxLayout,
@@ -121,6 +119,8 @@ from .widgets import (
     TrackHoverPreview,
     TrackListWidget,
     TrackRowDelegate,
+    TriangleDoubleSpinBox,
+    TriangleSpinBox,
     WaveformTimeline,
     make_transport_icon,
 )
@@ -227,6 +227,8 @@ class MainWindow(QMainWindow):
         self._sidebar_expanded = True
         self._sidebar_animation: QPropertyAnimation | None = None
         self._last_stage_target_id: int | None | object = object()
+        self._current_page = "player"
+        self._embedded_pages: dict[str, QDialog] = {}
 
         self._build_ui()
         self._shortcut_manager = ShortcutManager(self, self._run_shortcut)
@@ -499,24 +501,33 @@ class MainWindow(QMainWindow):
         library_actions.addStretch(1)
         layout.addLayout(library_actions)
 
-        queue_buttons = QHBoxLayout()
-        queue_buttons.setSpacing(8)
+        # Keep the three actions on two rows.  At the largest UI font a
+        # single 280 px sidebar row cannot contain all three captions and Qt
+        # would silently squeeze the text; two columns leave headroom for
+        # every caption while keeping the normal-size layout compact.
+        queue_buttons = QGridLayout()
+        queue_buttons.setHorizontalSpacing(8)
+        queue_buttons.setVerticalSpacing(8)
         self.add_tracks_button = QPushButton("添加歌曲")
         self.add_tracks_button.setObjectName("GhostButton")
+        self.add_tracks_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.add_tracks_button.setCursor(Qt.PointingHandCursor)
         self.add_tracks_button.clicked.connect(self._add_tracks)
         self.import_folder_button = QPushButton("导入文件夹")
         self.import_folder_button.setObjectName("GhostButton")
+        self.import_folder_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.import_folder_button.setCursor(Qt.PointingHandCursor)
         self.import_folder_button.clicked.connect(self._import_folder)
         self.remove_track_button = QPushButton("移除")
         self.remove_track_button.setObjectName("DangerButton")
+        self.remove_track_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.remove_track_button.setCursor(Qt.PointingHandCursor)
         self.remove_track_button.clicked.connect(self._remove_current_track)
-        queue_buttons.addWidget(self.add_tracks_button)
-        queue_buttons.addWidget(self.import_folder_button)
-        queue_buttons.addWidget(self.remove_track_button)
-        queue_buttons.addStretch(1)
+        queue_buttons.addWidget(self.add_tracks_button, 0, 0)
+        queue_buttons.addWidget(self.import_folder_button, 0, 1)
+        queue_buttons.addWidget(self.remove_track_button, 1, 0, 1, 2)
+        queue_buttons.setColumnStretch(0, 1)
+        queue_buttons.setColumnStretch(1, 1)
         layout.addLayout(queue_buttons)
         return sidebar
 
@@ -553,8 +564,9 @@ class MainWindow(QMainWindow):
 
         self.top_library_button = QPushButton("素材库")
         self.top_library_button.setObjectName("TopBarButton")
+        self.top_library_button.setCheckable(True)
         self.top_library_button.setCursor(Qt.PointingHandCursor)
-        self.top_library_button.clicked.connect(lambda: self._open_library(0))
+        self.top_library_button.clicked.connect(self._on_top_library_clicked)
         layout.addWidget(self.top_library_button)
 
         self.top_plugins_button = QPushButton("插件")
@@ -566,8 +578,9 @@ class MainWindow(QMainWindow):
 
         self.top_settings_button = QPushButton("设置")
         self.top_settings_button.setObjectName("TopBarButton")
+        self.top_settings_button.setCheckable(True)
         self.top_settings_button.setCursor(Qt.PointingHandCursor)
-        self.top_settings_button.clicked.connect(self._open_settings)
+        self.top_settings_button.clicked.connect(self._on_top_settings_clicked)
         layout.addWidget(self.top_settings_button)
 
         self.sidebar_toggle_button = QPushButton("收起右栏")
@@ -832,7 +845,7 @@ class MainWindow(QMainWindow):
         self._gain_grid = QGridLayout()
         self._gain_grid.setSpacing(8)
         self._gain_grid.addWidget(self._side_field_label("区间响度"), 0, 0)
-        self.interval_loudness_spin = QDoubleSpinBox()
+        self.interval_loudness_spin = TriangleDoubleSpinBox()
         self.interval_loudness_spin.setRange(-18.0, 18.0)
         self.interval_loudness_spin.setDecimals(1)
         self.interval_loudness_spin.setSingleStep(0.5)
@@ -883,7 +896,7 @@ class MainWindow(QMainWindow):
         fade_row = QHBoxLayout()
         fade_row.setSpacing(8)
         fade_row.addWidget(self._side_field_label("段落淡化"))
-        self.crossfade_spin = QSpinBox()
+        self.crossfade_spin = TriangleSpinBox()
         self.crossfade_spin.setRange(0, 250)
         self.crossfade_spin.setSuffix(" 毫秒")
         self.crossfade_spin.setValue(30)
@@ -1860,27 +1873,87 @@ class MainWindow(QMainWindow):
         status = "；".join(parts) if parts else "当前未启用"
         self.top_plugins_button.setToolTip(f"打开插件界面：{status}")
 
+    def _discard_embedded_page(self, page: str) -> None:
+        """Remove a transient in-window page and discard its unsubmitted edits."""
+
+        dialog = self._embedded_pages.pop(page, None)
+        if dialog is None:
+            return
+        dialog.blockSignals(True)
+        self.content_stack.removeWidget(dialog)
+        dialog.hide()
+        dialog.deleteLater()
+        # Playlist/folder edits take effect immediately in the repository,
+        # even when the user leaves through the top bar rather than a page
+        # action.  Pull those changes into the main player view as well.
+        if page == "playlists" and getattr(dialog, "changed", False):
+            self._load_playlists(initial=False)
+            self._rebuild_track_list()
+        elif page == "folders":
+            self._all_tracks = self.repository.list_tracks()
+            if self._folder_root and self._folder_root not in self._folders.roots():
+                self._select_folder()
+            self._load_playlists(initial=False)
+            self._rebuild_track_list()
+
+    def _install_embedded_page(self, page: str, dialog: QDialog) -> None:
+        self._discard_embedded_page(page)
+        dialog.embed_as_page()
+        self._embedded_pages[page] = dialog
+        self.content_stack.addWidget(dialog)
+
+    def _show_page(self, page: str) -> None:
+        """Switch among player, plugin, settings and library pages in-window."""
+
+        if page not in {"player", "plugins", "settings", "library", "playlists", "folders"}:
+            return
+        previous = self._current_page
+        if page != previous:
+            self._discard_embedded_page(previous)
+            if previous == "plugins":
+                self.plugin_workspace.device_page.stop_compare(emit=True)
+        self._current_page = page
+        self._plugin_mode = page == "plugins"
+        for button, key in (
+            (self.top_plugins_button, "plugins"),
+            (self.top_library_button, "library"),
+            (self.top_settings_button, "settings"),
+        ):
+            button.blockSignals(True)
+            button.setChecked(page == key)
+            button.blockSignals(False)
+        for widget in (self.top_add_button, self.sidebar_toggle_button):
+            widget.setVisible(page == "player")
+        target = {
+            "player": self.player_page,
+            "plugins": self.plugin_workspace,
+            "settings": self._embedded_pages.get("settings"),
+            "library": self._embedded_pages.get("library"),
+            "playlists": self._embedded_pages.get("playlists"),
+            "folders": self._embedded_pages.get("folders"),
+        }[page]
+        if target is not None:
+            self.content_stack.setCurrentWidget(target)
+        if page == "plugins":
+            self.plugin_workspace.set_audio_fx(self._audio_fx)
+            self._set_status("插件：Crossfeed、场景混响、器材模拟；环境声即将推出")
+
     def _set_plugin_mode(self, enabled: bool) -> None:
         if not hasattr(self, "content_stack") or not hasattr(self, "plugin_workspace"):
             return
-        enabled = bool(enabled)
-        self._plugin_mode = enabled
-        if self.top_plugins_button.isChecked() != enabled:
-            self.top_plugins_button.blockSignals(True)
-            self.top_plugins_button.setChecked(enabled)
-            self.top_plugins_button.blockSignals(False)
-        self.content_stack.setCurrentWidget(self.plugin_workspace if enabled else self.player_page)
-        for widget in (
-            self.top_add_button,
-            self.top_library_button,
-            self.sidebar_toggle_button,
-        ):
-            widget.setVisible(not enabled)
-        if not enabled:
-            self.plugin_workspace.device_page.stop_compare(emit=True)
-        if enabled:
-            self.plugin_workspace.set_audio_fx(self._audio_fx)
-            self._set_status("插件：Crossfeed、场景混响、器材模拟；环境声即将推出")
+        self._show_page("plugins" if enabled else "player")
+
+    def _on_top_library_clicked(self, checked: bool) -> None:
+        if checked:
+            self._open_library(0)
+        elif self._current_page == "library":
+            self._show_page("player")
+
+    def _on_top_settings_clicked(self, checked: bool) -> None:
+        if checked:
+            self._open_settings()
+        elif self._current_page == "settings":
+            self._show_page("player")
 
     def _apply_audio_fx(self, fx: AudioFxSettings) -> None:
         self._audio_fx = fx
@@ -3111,8 +3184,9 @@ class MainWindow(QMainWindow):
             tab_index=tab_index,
         )
         dialog.library_changed.connect(self._on_library_changed)
-        dialog.exec()
-        self._on_library_changed()
+        dialog.rejected.connect(lambda dialog=dialog: self._close_embedded_page("library", dialog))
+        self._install_embedded_page("library", dialog)
+        self._show_page("library")
 
     def _on_library_changed(self) -> None:
         current_id = self._current_track.id if self._current_track else None
@@ -3317,8 +3391,16 @@ class MainWindow(QMainWindow):
             prefetch_next=self._prefetch_next,
             parent=self,
         )
-        if dialog.exec() != QDialog.Accepted:
-            return
+        dialog.accepted.connect(lambda dialog=dialog: self._apply_settings_dialog(dialog))
+        dialog.rejected.connect(lambda dialog=dialog: self._close_embedded_page("settings", dialog))
+        self._install_embedded_page("settings", dialog)
+        self._show_page("settings")
+
+    def _close_embedded_page(self, page: str, dialog: QDialog) -> None:
+        if self._embedded_pages.get(page) is dialog and self._current_page == page:
+            self._show_page("player")
+
+    def _apply_settings_dialog(self, dialog: SettingsDialog) -> None:
         family, size, wheel_enabled, theme, shortcuts, close_action = dialog.values()
         style = dialog.style_combo.currentData()
         self.settings.setValue("ui/style", style)
@@ -3369,6 +3451,7 @@ class MainWindow(QMainWindow):
         self._schedule_prefetch()
         self.update()
         self._set_status("设置已应用")
+        self._show_page("player")
 
     def _topbar_height(self) -> int:
         return max(68, round(68 * self._ui_font_size / 13.0))
@@ -3426,54 +3509,74 @@ class MainWindow(QMainWindow):
     def _browse_playlists(self) -> None:
         self._hide_track_preview()
         dialog = PlaylistBrowser(self)
-        dialog.exec()
-        dialog.deleteLater()
-        if dialog.action == "browse":
+        dialog.accepted.connect(lambda dialog=dialog: self._finish_playlist_page(dialog))
+        dialog.rejected.connect(lambda dialog=dialog: self._close_embedded_page("playlists", dialog))
+        self._install_embedded_page("playlists", dialog)
+        self._show_page("playlists")
+
+    def _finish_playlist_page(self, dialog: PlaylistBrowser) -> None:
+        action = dialog.action
+        playlist_id = dialog.playlist_id
+        track_ids = list(dialog.track_ids)
+        if action == "browse":
             self._select_folder()
-            self._favorites_only = dialog.playlist_id == -1
-            self._playlist_id = None if self._favorites_only else dialog.playlist_id
+            self._favorites_only = playlist_id == -1
+            self._playlist_id = None if self._favorites_only else playlist_id
             self.search_edit.clear()
             self._search_timer.stop()
-        if dialog.changed or dialog.action == "browse":
+        if dialog.changed or action == "browse":
             self._load_playlists(initial=False)
             self.settings.setValue("ui/playlist_id", self._playlist_id or "")
             self.settings.setValue("ui/favorites_only", self._favorites_only)
             self._rebuild_track_list()
-        self._browser_playback(dialog.action, dialog.track_ids)
+        self._browser_playback(action, track_ids)
+        self._show_page("player")
 
     def _browse_folders(self) -> None:
         self._hide_track_preview()
         if self._folders.load_error:
             QMessageBox.warning(self, "无法读取文件夹", self._folders.load_error)
             return
-        root, subdir = self._folder_root, self._folder_subdir
-        while not self._resources_closed:
-            dialog = FolderBrowser(self, self._folders, self._all_tracks)
-            if root:
-                dialog.select_folder(root, subdir)
-            dialog.exec()
-            dialog.deleteLater()
-            root, subdir = dialog.root, dialog.subdir
-            if self._folder_root and self._folder_root not in self._folders.roots():
-                self._select_folder()
-            if dialog.action not in ("scan", "import"):
-                if dialog.action == "browse" and root:
-                    self.search_edit.clear()
-                    self._search_timer.stop()
-                    self._select_folder(root, subdir)
-                self._load_playlists(initial=False)
-                self._rebuild_track_list()
-                self._browser_playback(dialog.action, dialog.track_ids)
-                return
-            files = dialog.files if dialog.action == "import" else None
-            job = FolderSync(self.paths, self._folders, root, files)
-            SyncDialog(self, job).run()
-            if self._resources_closed:
-                return
-            self._all_tracks = self.repository.list_tracks()
-            self._set_status(job.summary())
-            if job.errors or job.failure:
-                QMessageBox.warning(self, "文件夹更新", "\n".join([job.summary(), *job.errors]))
+        self._open_folder_page(self._folder_root, self._folder_subdir)
+
+    def _open_folder_page(self, root: str = "", subdir: str = "") -> None:
+        dialog = FolderBrowser(self, self._folders, self._all_tracks)
+        if root:
+            dialog.select_folder(root, subdir)
+        dialog.accepted.connect(lambda dialog=dialog: self._finish_folder_page(dialog))
+        dialog.rejected.connect(lambda dialog=dialog: self._close_embedded_page("folders", dialog))
+        self._install_embedded_page("folders", dialog)
+        self._show_page("folders")
+
+    def _finish_folder_page(self, dialog: FolderBrowser) -> None:
+        action = dialog.action
+        root, subdir = dialog.root, dialog.subdir
+        track_ids = list(dialog.track_ids)
+        files = list(dialog.files) if action == "import" else None
+        if action not in ("scan", "import"):
+            if action == "browse" and root:
+                self.search_edit.clear()
+                self._search_timer.stop()
+                self._select_folder(root, subdir)
+            self._load_playlists(initial=False)
+            self._rebuild_track_list()
+            self._browser_playback(action, track_ids)
+            self._show_page("player")
+            return
+        if self._folder_root and self._folder_root not in self._folders.roots():
+            self._select_folder()
+        self._show_page("player")
+        job = FolderSync(self.paths, self._folders, root, files)
+        SyncDialog(self, job).run()
+        if self._resources_closed:
+            return
+        self._all_tracks = self.repository.list_tracks()
+        self._set_status(job.summary())
+        if job.errors or job.failure:
+            QMessageBox.warning(self, "文件夹更新", "\n".join([job.summary(), *job.errors]))
+        # Scanning/importing returns to the refreshed folder browser instead
+        # of dropping the user back to the player like a modal popup did.
+        self._open_folder_page(root, subdir)
 
     def _add_tracks(self) -> None:
         files = choose_open_files(

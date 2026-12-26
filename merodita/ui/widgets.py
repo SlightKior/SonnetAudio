@@ -21,15 +21,19 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
+    QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QStyle,
     QStyledItemDelegate,
+    QStyleOptionSpinBox,
     QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
@@ -41,6 +45,75 @@ from ..models import SegmentDraft, Track
 from ..timeline import format_timecode
 from .track_thumbnails import TrackThumbnails
 from .theme import COLORS, is_light_theme, segment_color
+
+
+def _paint_spin_arrows(spin: QAbstractSpinBox) -> None:
+    """Overlay real arrowheads on Qt's numeric up/down sub-controls.
+
+    Qt style sheets do not reliably turn the border-based CSS triangle trick
+    into a triangle: depending on the platform style the arrow sub-control is
+    painted as a filled square.  QSpinBox delegates that drawing inside its
+    complex control, so a QProxyStyle primitive hook is not enough.  Painting
+    two vector triangles after the native pass works with every theme and at
+    any device-pixel ratio, without bitmaps or platform-specific assets.
+    """
+
+    option = QStyleOptionSpinBox()
+    option.initFrom(spin)
+    option.subControls = (
+        QStyle.SubControl.SC_SpinBoxUp | QStyle.SubControl.SC_SpinBoxDown
+    )
+    option.activeSubControls = option.subControls
+    option.buttonSymbols = QAbstractSpinBox.ButtonSymbols.UpDownArrows
+    painter = QPainter(spin)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    enabled = bool(option.state & QStyle.StateFlag.State_Enabled)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(
+        QColor(COLORS.get("text" if enabled else "disabled_text", "#F4F8FC"))
+    )
+    try:
+        for control, points_up in (
+            (QStyle.SubControl.SC_SpinBoxUp, True),
+            (QStyle.SubControl.SC_SpinBoxDown, False),
+        ):
+            rect = QRectF(
+                spin.style().subControlRect(
+                    QStyle.ComplexControl.CC_SpinBox, option, control, spin
+                )
+            )
+            center = rect.center()
+            half_width = max(3.0, min(5.0, rect.width() * 0.28))
+            half_height = max(2.2, min(3.2, rect.height() * 0.22))
+            if points_up:
+                points = (
+                    QPointF(center.x(), center.y() - half_height),
+                    QPointF(center.x() - half_width, center.y() + half_height),
+                    QPointF(center.x() + half_width, center.y() + half_height),
+                )
+            else:
+                points = (
+                    QPointF(center.x() - half_width, center.y() - half_height),
+                    QPointF(center.x() + half_width, center.y() - half_height),
+                    QPointF(center.x(), center.y() + half_height),
+                )
+            painter.drawPolygon(points)
+    finally:
+        painter.end()
+
+
+class _TriangleSpinMixin:
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().paintEvent(event)
+        _paint_spin_arrows(self)
+
+
+class TriangleSpinBox(_TriangleSpinMixin, QSpinBox):
+    """Integer step box with reliably painted up/down triangles."""
+
+
+class TriangleDoubleSpinBox(_TriangleSpinMixin, QDoubleSpinBox):
+    """Floating-point step box with reliably painted up/down triangles."""
 
 
 def _grid_color(alpha: int) -> QColor:
@@ -1318,7 +1391,10 @@ class WaveformTimeline(QWidget):
                              metrics.elidedText(label, Qt.ElideRight, int(width - 18)))
 
         painter.setPen(QPen(accent, 1.8))
-        painter.drawLine(QPointF(head, usable.top()), QPointF(head, wave.bottom() + 5))
+        # Draw the playhead across the complete timeline, including the
+        # headphone-name band.  Stopping at the waveform edge made the line
+        # look clipped whenever a name chip sat underneath it.
+        painter.drawLine(QPointF(head, usable.top()), QPointF(head, usable.bottom() + 1))
         painter.setPen(Qt.NoPen)
         painter.setBrush(accent)
         painter.drawEllipse(QPointF(head, usable.top()), 3.6, 3.6)

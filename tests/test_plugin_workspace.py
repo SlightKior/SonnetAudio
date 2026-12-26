@@ -37,7 +37,10 @@ def test_plugins_replace_legacy_effect_buttons_and_switch_main_views(tmp_path) -
         assert win.content_stack.currentWidget() is workspace
         assert win.top_plugins_button.isChecked()
         assert win.top_add_button.isHidden()
-        assert win.top_library_button.isHidden()
+        # Library and settings remain available in the top bar so the user
+        # can jump directly between in-window pages.
+        assert not win.top_library_button.isHidden()
+        assert not win.top_settings_button.isHidden()
         assert win.sidebar_toggle_button.isHidden()
         assert [card.title_label.text() for card in workspace._cards] == [
             "Crossfeed",

@@ -1,4 +1,4 @@
-"""In-window device simulation workbench for Merodita 3.2.1."""
+"""In-window device simulation workbench for Merodita 3.3.0."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
@@ -48,6 +47,9 @@ from .app_dialogs import AppMessageBox as QMessageBox
 from .app_dialogs import ask_text
 from .device_artwork import DeviceArtwork
 from .theme import COLORS, style_combo_popup
+from .widgets import TriangleDoubleSpinBox
+
+CUSTOM_PRESET_ID = "__custom__"
 
 
 def _repolish(widget: QWidget) -> None:
@@ -222,6 +224,7 @@ class DeviceOptionCard(QFrame):
     """One gear tile in the six-slot chain."""
 
     selected = Signal(str)
+    icon_clicked = Signal(str)
     edited = Signal(str)
 
     def __init__(
@@ -308,7 +311,15 @@ class DeviceOptionCard(QFrame):
             event.type() == QEvent.Type.MouseButtonPress
             and getattr(event, "button", lambda: None)() == Qt.MouseButton.LeftButton
         ):
-            self.selected.emit(self.slot_name)
+            # The artwork behaves like a two-step device button: the first
+            # click reveals this stage's settings, the next opens its device
+            # chooser.  Header/name clicks still only select the stage.
+            if watched is self.artwork:
+                self.icon_clicked.emit(self.slot_name)
+            else:
+                self.selected.emit(self.slot_name)
+            event.accept()
+            return True
         return super().eventFilter(watched, event)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -318,7 +329,7 @@ class DeviceOptionCard(QFrame):
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            self.selected.emit(self.slot_name)
+            self.icon_clicked.emit(self.slot_name)
             event.accept()
             return
         super().keyPressEvent(event)
@@ -328,7 +339,9 @@ class DeviceOptionCard(QFrame):
         self.artwork.set_artwork(item.asset_path, item.name)
         self.name_label.setText(item.name)
         self.name_label.setToolTip(item.name)
-        self.artwork.setToolTip(item.description)
+        self.artwork.setToolTip(
+            f"{item.description}\n单击进入该环节的设置；再次单击选择设备。"
+        )
         self.setAccessibleName(f"{SLOT_LABELS[self.slot_name]}：{item.name}")
 
     def set_selected(self, selected: bool) -> None:
@@ -389,6 +402,7 @@ class DeviceSimulationPage(QFrame):
         self.store = DeviceStateStore(state_path, self.catalog)
         self._draft: DeviceChainSettings = self.store.applied_chain
         self._selected_slot = "source"
+        self._armed_slot: str | None = None
         self._selected_preset_id: str | None = self.store.active_preset_id
         self._compare_mode = "off"
         self._compare_slot: str | None = None
@@ -475,6 +489,7 @@ class DeviceSimulationPage(QFrame):
         for index, slot_name in enumerate(DEVICE_SLOTS):
             card = DeviceOptionCard(slot_name, index, self.catalog)
             card.selected.connect(self._on_card_selected)
+            card.icon_clicked.connect(self._on_card_icon_clicked)
             card.edited.connect(self._on_card_edited)
             self.cards[slot_name] = card
             row.addWidget(card, 1)
@@ -581,14 +596,14 @@ class DeviceSimulationPage(QFrame):
 
         trims = QHBoxLayout()
         trims.setSpacing(6)
-        self.trim_spins: list[QDoubleSpinBox] = []
+        self.trim_spins: list[TriangleDoubleSpinBox] = []
         for caption in ("低 90 Hz", "中 900 Hz", "高 8 kHz"):
             column = QVBoxLayout()
             column.setSpacing(2)
             label = QLabel(caption)
             label.setObjectName("PluginMuted")
             column.addWidget(label)
-            spin = QDoubleSpinBox()
+            spin = TriangleDoubleSpinBox()
             spin.setRange(-MAX_TRIM_DB, MAX_TRIM_DB)
             spin.setDecimals(1)
             spin.setSingleStep(0.1)
@@ -755,13 +770,14 @@ class DeviceSimulationPage(QFrame):
                 self.preset_combo.addItem(f"自建：{preset.name}", preset.id)
             if self._preset_for(self._selected_preset_id) is None:
                 self._selected_preset_id = None
-            if self._selected_preset_id is None:
-                self.preset_combo.addItem("未保存搭配", "")
-                index = self.preset_combo.count() - 1
-            else:
-                index = self.preset_combo.findData(self._selected_preset_id)
-                if index < 0:
-                    index = 0
+            # “自定义” is always available so a user can leave a saved
+            # preset without discarding the current draft.  It is the
+            # explicit no-preset state rather than another named preset.
+            self.preset_combo.addItem("自定义", CUSTOM_PRESET_ID)
+            index = self.preset_combo.findData(self._selected_preset_id or CUSTOM_PRESET_ID)
+            if index < 0:
+                index = self.preset_combo.findData(CUSTOM_PRESET_ID)
+                self._selected_preset_id = None
             self.preset_combo.setCurrentIndex(index)
         finally:
             self._syncing = False
@@ -896,6 +912,7 @@ class DeviceSimulationPage(QFrame):
         self._refresh_dirty_state()
 
     def _on_card_selected(self, slot_name: str) -> None:
+        self._armed_slot = None
         if slot_name == self._selected_slot:
             return
         self._selected_slot = slot_name
@@ -912,6 +929,20 @@ class DeviceSimulationPage(QFrame):
             self._show_compare_label()
             self.compare_changed.emit("stage", slot_name)
             self.state_changed.emit()
+
+    def _on_card_icon_clicked(self, slot_name: str) -> None:
+        """First click opens settings; a second click opens the gear chooser."""
+
+        self.cards[slot_name].setFocus(Qt.FocusReason.MouseFocusReason)
+        if self._armed_slot == slot_name:
+            self._armed_slot = None
+            self._on_card_selected(slot_name)
+            if self.selector_combo.isEnabled():
+                self.selector_combo.setFocus(Qt.FocusReason.MouseFocusReason)
+                self.selector_combo.showPopup()
+            return
+        self._on_card_selected(slot_name)
+        self._armed_slot = slot_name
 
     def _on_card_edited(self, slot_name: str) -> None:
         if self._syncing:
@@ -1011,9 +1042,8 @@ class DeviceSimulationPage(QFrame):
         if self._syncing:
             return
         preset_id = self.preset_combo.currentData()
-        if not preset_id:
+        if preset_id == CUSTOM_PRESET_ID or not preset_id:
             self._selected_preset_id = None
-            self._draft = self.store.applied_chain
         else:
             preset = self.store.preset(str(preset_id))
             if preset is None:
@@ -1051,7 +1081,7 @@ class DeviceSimulationPage(QFrame):
         self.delete_button.setEnabled(preset is not None and not preset.builtin)
         self.preset_readonly.setVisible(preset is not None and preset.builtin)
         if preset is None:
-            self.save_state_label.setText("未保存搭配")
+            self.save_state_label.setText("自定义搭配，另存后保留")
         elif modified:
             self.save_state_label.setText("搭配已修改，另存后保留")
         else:
