@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
+    QGridLayout,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..amp_options import OUTPUT_HELP, options_for, resolve_amp
 from ..device_catalog import (
     DEVICE_SLOTS,
     SLOT_LABELS,
@@ -225,6 +227,7 @@ class DeviceOptionCard(QFrame):
 
     selected = Signal(str)
     icon_clicked = Signal(str)
+    icon_double_clicked = Signal(str)
     edited = Signal(str)
 
     def __init__(
@@ -307,6 +310,12 @@ class DeviceOptionCard(QFrame):
         self.slider.valueChanged.connect(self._on_slider_changed)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        # Qt replaces the second press of a fast click pair with a DblClick.
+        if (watched is self.artwork and event.type() == QEvent.Type.MouseButtonDblClick
+                and event.button() == Qt.MouseButton.LeftButton):
+            self.icon_double_clicked.emit(self.slot_name)
+            event.accept()
+            return True
         if (
             event.type() == QEvent.Type.MouseButtonPress
             and getattr(event, "button", lambda: None)() == Qt.MouseButton.LeftButton
@@ -340,7 +349,7 @@ class DeviceOptionCard(QFrame):
         self.name_label.setText(item.name)
         self.name_label.setToolTip(item.name)
         self.artwork.setToolTip(
-            f"{item.description}\n单击进入该环节的设置；再次单击选择设备。"
+            f"{item.description}\n单击进入该环节的设置；双击或再次单击选择设备。"
         )
         self.setAccessibleName(f"{SLOT_LABELS[self.slot_name]}：{item.name}")
 
@@ -490,6 +499,7 @@ class DeviceSimulationPage(QFrame):
             card = DeviceOptionCard(slot_name, index, self.catalog)
             card.selected.connect(self._on_card_selected)
             card.icon_clicked.connect(self._on_card_icon_clicked)
+            card.icon_double_clicked.connect(self._open_device_chooser)
             card.edited.connect(self._on_card_edited)
             self.cards[slot_name] = card
             row.addWidget(card, 1)
@@ -526,9 +536,9 @@ class DeviceSimulationPage(QFrame):
 
         selector_row = QHBoxLayout()
         selector_row.setSpacing(6)
-        selector_label = QLabel("器材")
-        selector_label.setObjectName("PluginFieldLabel")
-        selector_row.addWidget(selector_label)
+        self.selector_label = QLabel("器材")
+        self.selector_label.setObjectName("PluginFieldLabel")
+        selector_row.addWidget(self.selector_label)
         self.selector_combo = QComboBox()
         self.selector_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.selector_combo.setMinimumContentsLength(14)
@@ -536,6 +546,35 @@ class DeviceSimulationPage(QFrame):
         self.selector_combo.currentIndexChanged.connect(self._on_selector_changed)
         selector_row.addWidget(self.selector_combo, 1)
         left_layout.addLayout(selector_row)
+
+        self.amp_panel = QWidget()
+        grid = QGridLayout(self.amp_panel)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(6)
+        self.amp_combos = []
+        for level, title in enumerate(("工作类别", "放大结构", "器件 / 对管", "输出耦合")):
+            label = QLabel(title)
+            label.setObjectName("PluginFieldLabel")
+            combo = QComboBox()
+            combo.setAccessibleName(title)
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(4)
+            combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            style_combo_popup(combo)
+            if level < 2:
+                grid.addWidget(label, 0, level)
+                grid.addWidget(combo, 1, level)
+            else:
+                row = QHBoxLayout()
+                label.setMinimumWidth(76)
+                row.addWidget(label)
+                row.addWidget(combo, 1)
+                grid.addLayout(row, level, 0, 1, 2)
+            combo.currentIndexChanged.connect(self._on_amp_changed)
+            self.amp_combos.append(combo)
+        grid.setColumnStretch(0, 2)
+        grid.setColumnStretch(1, 3)
+        left_layout.addWidget(self.amp_panel)
 
         self.selector_desc = QLabel("")
         self.selector_desc.setObjectName("PluginHint")
@@ -569,30 +608,6 @@ class DeviceSimulationPage(QFrame):
         advanced_title = QLabel("高级参数")
         advanced_title.setObjectName("PluginSectionTitle")
         left_layout.addWidget(advanced_title)
-
-        self.amp_filters = QWidget()
-        filter_layout = QHBoxLayout(self.amp_filters)
-        filter_layout.setContentsMargins(0, 0, 0, 0)
-        filter_layout.setSpacing(5)
-        class_label = QLabel("类别")
-        class_label.setObjectName("PluginMuted")
-        filter_layout.addWidget(class_label)
-        self.amp_class_filter = QComboBox()
-        for value in ("全部", "A", "AB", "B", "D", "G/H"):
-            self.amp_class_filter.addItem(value, "" if value == "全部" else value)
-        style_combo_popup(self.amp_class_filter)
-        filter_layout.addWidget(self.amp_class_filter, 1)
-        device_label = QLabel("器件")
-        device_label.setObjectName("PluginMuted")
-        filter_layout.addWidget(device_label)
-        self.amp_device_filter = QComboBox()
-        for value in ("全部", "BJT", "MOSFET", "JFET", "opamp", "tube", "hybrid"):
-            self.amp_device_filter.addItem(value, "" if value == "全部" else value)
-        style_combo_popup(self.amp_device_filter)
-        filter_layout.addWidget(self.amp_device_filter, 1)
-        self.amp_class_filter.currentIndexChanged.connect(self._on_amp_filter_changed)
-        self.amp_device_filter.currentIndexChanged.connect(self._on_amp_filter_changed)
-        left_layout.addWidget(self.amp_filters)
 
         trims = QHBoxLayout()
         trims.setSpacing(6)
@@ -791,51 +806,34 @@ class DeviceSimulationPage(QFrame):
 
     def _rebuild_selector_options(self) -> None:
         slot_name = self._selected_slot
-        current_id = self._draft.slot(slot_name).item_id
-        options = list(self.catalog.options(slot_name))
-        filter_active = False
-        filter_class = ""
-        filter_device = ""
-        if slot_name == "amp":
-            filter_class = str(self.amp_class_filter.currentData() or "")
-            filter_device = str(self.amp_device_filter.currentData() or "")
-            if filter_class or filter_device:
-                filter_active = True
-                compatible = self.catalog.amp_compatibility.get(filter_class)
-                impossible_pair = bool(
-                    filter_class
-                    and filter_device
-                    and compatible is not None
-                    and filter_device not in compatible
-                )
-                filtered = []
-                if not impossible_pair:
-                    for item in options:
-                        class_ok = not filter_class or item.amp_class == filter_class or item.amp_class is None
-                        device_ok = not filter_device or item.amp_device == filter_device or item.amp_device is None
-                        if class_ok and device_ok:
-                            filtered.append(item)
-                # Keep the current item reachable even when filters exclude it.
-                options = filtered
+        slot = self._draft.slot(slot_name)
+        amp = slot_name == "amp"
+        self.amp_panel.setVisible(amp)
+        self.selector_label.setVisible(not amp)
+        self.selector_combo.setVisible(not amp)
         was_syncing = self._syncing
         self._syncing = True
         try:
             self.selector_combo.clear()
-            added_current = False
-            for item in options:
+            if amp:
+                values = self._amp_values(slot)
+                for combo, choices, value in zip(self.amp_combos, options_for(*values[:3]), values):
+                    combo.clear()
+                    for key, text in choices.items():
+                        combo.addItem(text, key)
+                    combo.setCurrentIndex(combo.findData(value))
+                    combo.setEnabled(len(choices) > 1)
+                    combo.setToolTip(combo.currentText() + ("\n" + OUTPUT_HELP if combo is self.amp_combos[3] else ""))
+                return
+            for item in self.catalog.options(slot_name):
                 self.selector_combo.addItem(item.name, item.id)
-                if item.id == current_id:
-                    added_current = True
-            if not added_current:
-                item = self.catalog.get(current_id)
-                if item is not None:
-                    self.selector_combo.insertItem(0, f"{item.name}（当前）", item.id)
-            index = self.selector_combo.findData(current_id)
-            if index >= 0:
-                self.selector_combo.setCurrentIndex(index)
-            self.selector_combo.setEnabled(not filter_active or bool(options))
+            self.selector_combo.setCurrentIndex(self.selector_combo.findData(slot.item_id))
         finally:
             self._syncing = was_syncing
+
+    @staticmethod
+    def _amp_values(slot: DeviceSlotSettings):
+        return resolve_amp(slot.item_id, slot.amp_mode, slot.amp_family, slot.amp_part, slot.amp_output)
 
     def _sync_card(self, slot_name: str, *, item_changed: bool = True) -> None:
         slot = self._draft.slot(slot_name)
@@ -845,6 +843,19 @@ class DeviceSimulationPage(QFrame):
             item = self.catalog.default_item(slot_name)
         if item_changed or card._item is None or card._item.id != item.id:
             card.set_item(item)
+            if slot_name == "amp":
+                values = self._amp_values(slot)
+                titles = [d[v] for d, v in zip(options_for(*values[:3]), values)]
+                if values[0] != "reference":
+                    if values[2] == "default":
+                        title = titles[0].split(" · ")[0] + " · " + titles[1].replace("分立 ", "")
+                    else:
+                        title = titles[2].split(" · ")[0]
+                    card.name_label.setText(card.name_label.fontMetrics().elidedText(title, Qt.ElideRight, 108))
+                summary = " → ".join(titles)
+                card.name_label.setToolTip(summary)
+                card.artwork.setToolTip(summary + "\n双击或再次单击选择工作类别")
+                card.setAccessibleName("耳放：" + summary)
         card.set_state(slot)
         card.set_selected(slot_name == self._selected_slot)
 
@@ -872,18 +883,27 @@ class DeviceSimulationPage(QFrame):
         was = self._syncing
         self._syncing = True
         try:
-            index = self.selector_combo.findData(item.id)
-            if index >= 0:
-                self.selector_combo.setCurrentIndex(index)
             self.intensity_slider.setValue(int(round(slot.intensity * 100)))
             self.intensity_value.setText(_format_percent(slot.intensity))
             for spin, value in zip(self.trim_spins, (slot.low_trim_db, slot.mid_trim_db, slot.high_trim_db)):
                 spin.setValue(float(value))
-            self.amp_filters.setVisible(slot_name == "amp")
         finally:
             self._syncing = was
-        self.selector_desc.setText(item.description)
-        self.selector_meta.setText(self._item_meta(item))
+        self.selector_meta.setVisible(slot_name != "amp")
+        if slot_name == "amp":
+            output = self.amp_combos[3].currentData()
+            hint = {
+                "otl_cap": "无输出变压器，使用电容隔直。",
+                "otl_ocl": "直接耦合：无输出变压器，也无输出电容。",
+                "transformer": "使用输出变压器耦合，模拟轻微的频带与饱和变化。",
+                "btl": "桥接两端反相驱动负载，采用直接耦合。",
+                "lc_btl": "开关功率级采用桥接输出与 LC 滤波。",
+                "lc_half": "半桥输出经 LC 滤波，再用电容隔直。",
+            }.get(output, "OTL 指无输出变压器，OCL 指无输出电容。")
+            self.selector_desc.setText(hint)
+        else:
+            self.selector_desc.setText(item.description)
+            self.selector_meta.setText(self._item_meta(item))
         self.creative_badge.setVisible(bool(item.creative_micro_eq))
 
     def _item_meta(self, item: DeviceItem) -> str:
@@ -935,14 +955,18 @@ class DeviceSimulationPage(QFrame):
 
         self.cards[slot_name].setFocus(Qt.FocusReason.MouseFocusReason)
         if self._armed_slot == slot_name:
-            self._armed_slot = None
-            self._on_card_selected(slot_name)
-            if self.selector_combo.isEnabled():
-                self.selector_combo.setFocus(Qt.FocusReason.MouseFocusReason)
-                self.selector_combo.showPopup()
+            self._open_device_chooser(slot_name)
             return
         self._on_card_selected(slot_name)
         self._armed_slot = slot_name
+
+    def _open_device_chooser(self, slot_name: str) -> None:
+        self._on_card_selected(slot_name)
+        chooser = self.amp_combos[0] if slot_name == "amp" else self.selector_combo
+        if chooser.isEnabled() and not chooser.view().isVisible():
+            self.param_scroll.ensureWidgetVisible(chooser)
+            chooser.setFocus(Qt.FocusReason.MouseFocusReason)
+            chooser.showPopup()
 
     def _on_card_edited(self, slot_name: str) -> None:
         if self._syncing:
@@ -961,7 +985,6 @@ class DeviceSimulationPage(QFrame):
                 self.intensity_value.setText(_format_percent(new.intensity))
             finally:
                 self._syncing = False
-            self.selector_desc.setText(item.description)
         self._draft_changed()
 
     def _on_selector_changed(self, _index: int) -> None:
@@ -1029,14 +1052,18 @@ class DeviceSimulationPage(QFrame):
         self._draft = replace(self._draft, global_strength=float(value) / 100.0)
         self._draft_changed()
 
-    def _on_amp_filter_changed(self, _index: int) -> None:
+    def _on_amp_changed(self, _index: int) -> None:
         if self._syncing or self._selected_slot != "amp":
             return
-        self._syncing = True
-        try:
-            self._sync_selected_details()
-        finally:
-            self._syncing = False
+        old = self._draft.slot("amp")
+        keys = [combo.currentData() for combo in self.amp_combos]
+        mode, family, part, output, item_id = resolve_amp(old.item_id, *keys)
+        new = replace(old, item_id=item_id, amp_mode=mode, amp_family=family,
+                      amp_part=part, amp_output=output)
+        self._draft = self._draft.with_slot("amp", new)
+        self._sync_card("amp")
+        self._sync_selected_details()
+        self._draft_changed()
 
     def _on_preset_combo_changed(self, _index: int) -> None:
         if self._syncing:

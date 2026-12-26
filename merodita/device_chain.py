@@ -14,7 +14,8 @@ import uuid
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .device_catalog import DEVICE_SLOTS, DeviceCatalog, DeviceItem, load_device_catalog
+from .amp_options import resolve_amp
+from .device_catalog import DEVICE_SLOTS, DeviceCatalog, load_device_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,7 @@ DEVICE_PROFILE_VERSION = 2
 MAX_GLOBAL_STRENGTH = 1.5
 MAX_TRIM_DB = 6.0
 MAX_PRESET_NAME = 48
+AMP_FIELDS = ("amp_mode", "amp_family", "amp_part", "amp_output")
 
 DEFAULT_ITEM_IDS = {
     "source": "source_digital",
@@ -58,6 +60,30 @@ class DeviceSlotSettings:
     low_trim_db: float = 0.0
     mid_trim_db: float = 0.0
     high_trim_db: float = 0.0
+    amp_mode: str = ""
+    amp_family: str = ""
+    amp_part: str = ""
+    amp_output: str = ""
+
+    def __post_init__(self) -> None:
+        # Old presets are intentionally *not* upgraded to the UI defaults:
+        # even a plausible inferred choice would change their sound.
+        options = self.amp_options
+        if not options:
+            return
+        if (
+            all(isinstance(value, str) and value for value in options)
+            and resolve_amp(self.item_id, *options) == (*options, self.item_id)
+        ):
+            return
+        # Reject a stale/inconsistent tuple as a unit, retaining the base item.
+        for name in AMP_FIELDS:
+            object.__setattr__(self, name, "")
+
+    @property
+    def amp_options(self) -> tuple[str, ...]:
+        values = (self.amp_mode, self.amp_family, self.amp_part, self.amp_output)
+        return () if values == ("", "", "", "") else values
 
     def cache_key(self) -> tuple:
         return (
@@ -67,6 +93,7 @@ class DeviceSlotSettings:
             round(float(self.low_trim_db), 3),
             round(float(self.mid_trim_db), 3),
             round(float(self.high_trim_db), 3),
+            *self.amp_options,
         )
 
 
@@ -269,6 +296,7 @@ def chain_to_dict(chain: DeviceChainSettings) -> dict:
                 "low_trim_db": round(float(slot_settings.low_trim_db), 3),
                 "mid_trim_db": round(float(slot_settings.mid_trim_db), 3),
                 "high_trim_db": round(float(slot_settings.high_trim_db), 3),
+                **dict(zip(AMP_FIELDS, slot_settings.amp_options)),
             }
             for slot, slot_settings in zip(DEVICE_SLOTS, chain.slots)
         },
@@ -303,6 +331,7 @@ def chain_from_dict(raw: object, catalog: DeviceCatalog) -> DeviceChainSettings:
                 low_trim_db=_finite_number(row.get("low_trim_db"), 0.0, -MAX_TRIM_DB, MAX_TRIM_DB),
                 mid_trim_db=_finite_number(row.get("mid_trim_db"), 0.0, -MAX_TRIM_DB, MAX_TRIM_DB),
                 high_trim_db=_finite_number(row.get("high_trim_db"), 0.0, -MAX_TRIM_DB, MAX_TRIM_DB),
+                **{name: row.get(name, "") for name in AMP_FIELDS if slot == "amp"},
             )
         )
     return DeviceChainSettings(

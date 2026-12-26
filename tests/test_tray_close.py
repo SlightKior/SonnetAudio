@@ -1,6 +1,8 @@
 """Exercise the real close event, with a simulated tray for headless runners."""
 
+import sys
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from PySide6.QtCore import QSettings, Qt
@@ -10,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 from merodita.db import Repository
 from merodita.library import LibraryService
 from merodita.paths import AppPaths
+from merodita.single_instance import LaunchGate
 from merodita.ui.main_window import MainWindow
 
 
@@ -81,3 +84,37 @@ def test_real_close_when_tray_cannot_be_used(tray_window, monkeypatch, reason):
     assert win.close()
     assert win._resources_closed and app.quitOnLastWindowClosed()
     assert not win._tray_icon.isVisible()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows session events')
+def test_shortcut_restores_original_window_and_releases_gate(tray_window):
+    from PySide6.QtTest import QTest
+
+    app, win = tray_window
+    name = 'Local\\Merodita.test.' + uuid4().hex
+    gate = LaunchGate(name)
+    try:
+        assert gate.primary
+        for i in range(3):
+            if i == 1:
+                win.showMinimized()
+            else:
+                win.window_close_button.click()
+                assert not win.isVisible()
+            again = LaunchGate(name)
+            try:
+                assert not again.primary
+            finally:
+                again.close()
+            if not i:  # queued even if a second launch precedes window setup
+                gate.listen(win._restore_from_tray)
+            QTest.qWait(350)
+            assert win.isVisible() and not win.isMinimized()
+            assert win._timer.isActive() and not win._resources_closed
+    finally:
+        gate.close()
+    fresh = LaunchGate(name)
+    try:
+        assert fresh.primary
+    finally:
+        fresh.close()

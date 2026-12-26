@@ -692,6 +692,35 @@ def test_device_cards_are_keyboard_selectable(tmp_path: Path) -> None:
     app.processEvents()
 
 
+def test_device_real_double_click_and_keyboard_choose(tmp_path: Path) -> None:
+    app = _app()
+    page = DeviceSimulationPage(tmp_path / "device_chain.json")
+    page.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    page.resize(1152, 842)
+    page.show()
+    app.processEvents()
+    popups = []
+    page.selector_combo.showPopup = lambda: popups.append(page.selected_slot)
+    page.amp_combos[0].showPopup = lambda: popups.append("amp")
+    for slot in DEVICE_SLOTS:
+        QTest.mouseDClick(page.cards[slot].artwork, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        assert page.selected_slot == slot
+        assert page._armed_slot is None
+    assert popups == list(DEVICE_SLOTS)
+    QTest.mouseClick(page.cards["amp"].artwork, Qt.MouseButton.LeftButton)
+    QTest.mouseDClick(page.cards["amp"].artwork, Qt.MouseButton.LeftButton)
+    assert popups == [*DEVICE_SLOTS, "amp"]
+    QTest.keyClick(page.cards["dac"], Qt.Key.Key_Return)
+    assert page.selected_slot == "dac" and popups[-1] == "amp"
+    QTest.keyClick(page.cards["dac"], Qt.Key.Key_Space)
+    assert popups == [*DEVICE_SLOTS, "amp", "dac"]
+    assert not page.dirty
+    page.close()
+    page.deleteLater()
+    app.processEvents()
+
+
 def test_device_icon_needs_one_click_for_settings_and_a_second_to_choose(
     tmp_path: Path,
 ) -> None:
@@ -840,29 +869,53 @@ def test_device_page_custom_presets_are_readonly_safe_and_draft_is_not_persisted
     app.processEvents()
 
 
-def test_device_page_has_all_options_and_advanced_amp_filters(tmp_path: Path) -> None:
+def test_device_page_has_all_options_and_cascading_amp_controls(tmp_path: Path) -> None:
     app = _app()
     page = DeviceSimulationPage(tmp_path / "device_chain.json")
     counts = {"source": 10, "digital": 7, "dac": 19, "interconnect": 9, "amp": 35, "headphone": 8}
     for slot_name, count in counts.items():
         page._on_card_selected(slot_name)
         app.processEvents()
-        assert page.selector_combo.count() == count
+        if slot_name == "amp":
+            assert len(page.catalog.options(slot_name)) == count
+            assert page.selector_combo.isHidden()
+        else:
+            assert page.selector_combo.count() == count
         assert page.slot_heading.text().endswith(SLOT_LABELS[slot_name])
         assert page.curve_graph._selected is not None and page.curve_graph._full is not None
-    # The amp slot exposes advanced, curated class/device filtering and never
-    # duplicates a stage for opamp/tube artwork.
     page._on_card_selected("amp")
-    total = page.selector_combo.count()
-    assert total == 35
-    page.amp_class_filter.setCurrentIndex(page.amp_class_filter.findData("A"))
-    app.processEvents()
-    assert 0 < page.selector_combo.count() < total
-    page.amp_device_filter.setCurrentIndex(page.amp_device_filter.findData("tube"))
-    app.processEvents()
-    assert page.selector_combo.count() > 0
-    current = page.selector_combo.currentData()
-    assert page.catalog.get(str(current)).slot == "amp"
+    initial = page.applied_chain
+    mode, family, part, output = page.amp_combos
+    def select(combo, value):
+        index = combo.findData(value)
+        assert index >= 0
+        combo.setCurrentIndex(index)
+        app.processEvents()
+        assert combo.currentData() == value
+
+    select(mode, "ab")
+    select(family, "opamp")
+    select(part, "opa1622")
+    select(output, "otl_ocl")
+    assert page.draft_chain.slot("amp").item_id == "opamp_opa1622"
+    assert page.applied_chain == initial
+    page.cards["amp"].slider.setValue(61)
+    page._on_card_selected("dac")
+    page._on_card_selected("amp")
+    assert part.currentData() == "opa1622" and output.currentData() == "otl_ocl"
+    select(family, "bjt")
+    assert part.findData("opa1622") == -1 and part.count() > 2
+    select(mode, "a")
+    select(family, "tube")
+    select(part, "300b")
+    select(output, "transformer")
+    assert page.draft_chain.slot("amp").intensity == 0.61
+    assert page.draft_chain.slot("amp").item_id == "tube_300b"
+    page.apply_draft()
+    restored = DeviceSimulationPage(tmp_path / "device_chain.json")
+    restored._on_card_selected("amp")
+    assert [w.currentData() for w in restored.amp_combos] == ["a", "tube", "300b", "transformer"]
+    restored.deleteLater()
     assert len(DEVICE_SLOTS) == 6
     page.deleteLater()
     app.processEvents()

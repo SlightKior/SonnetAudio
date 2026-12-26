@@ -369,11 +369,6 @@ QWidget#TopBar QPushButton#TopBarButton, QWidget#TopBar QPushButton#SidebarToggl
 QWidget#TopBar QPushButton#AccentButton, QWidget#Sidebar QPushButton#CurveLink {
     background: transparent; border: none; color: @ink; font-weight: 600;
 }
-QWidget#TopBar QPushButton#PluginNavButton {
-    background: transparent; border: none; color: @ink; font-weight: 600;
-}
-QWidget#TopBar QPushButton#PluginNavButton:hover,
-QWidget#TopBar QPushButton#PluginNavButton:checked { color: @accent; }
 QWidget#TopBar QPushButton#TopBarButton:checked {
     color: @accent; font-weight: 700; border-bottom: 2px solid @accent;
 }
@@ -1221,12 +1216,6 @@ QPushButton#PluginCard {
 }
 QPushButton#PluginCard:hover { background: #2D5A7C; border-color: #7C9CC0; }
 QPushButton#PluginCard:checked { background: #2D5A7C; border: 2px solid #7C9CC0; }
-QPushButton#PluginNavButton {
-    background: transparent; border: 1px solid #3A6BAA; color: #F4F8FC;
-    padding: 7px 12px; border-radius: 10px; font-weight: 600;
-}
-QPushButton#PluginNavButton:hover { background: #1A3550; border-color: #7C9CC0; }
-QPushButton#PluginNavButton:checked { background: #7C9CC0; color: #0F2236; border-color: #7C9CC0; }
 QWidget#DeviceCardInner, QWidget#DeviceLowerContent { background: transparent; }
 QFrame#DeviceCard {
     background: #142B43; border: 2px solid #2D5A7C; border-radius: 14px;

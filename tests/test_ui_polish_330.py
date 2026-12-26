@@ -103,6 +103,10 @@ def test_topbar_library_settings_and_plugin_pages_switch_inside_the_window(
         win.top_plugins_button.click()
         app.processEvents()
         assert isinstance(win.content_stack.currentWidget(), ui.PluginWorkspace)
+        assert win.top_plugins_button.isChecked()
+        assert {button.objectName() for button in (
+            win.top_library_button, win.top_plugins_button, win.top_settings_button
+        )} == {"TopBarButton"}
         # Library/settings stay visible so every main view is one click away.
         assert win.top_library_button.isVisible()
         assert win.top_settings_button.isVisible()

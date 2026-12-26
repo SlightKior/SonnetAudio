@@ -6,7 +6,7 @@ stage plus optional small extra peaks.  Selected tape/vinyl sources and amplifie
 stages add a calibrated smooth waveshaper with local 4x oversampling.
 
 This is deliberately *style* DSP, not a measurement or a hardware simulator.
-Only numeric parameters from ``profiles.json`` are consumed.  There is no
+Only numeric profile data and built-in amp tuning are consumed.  There is no
 plugin-code loading path here.
 """
 
@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Callable
 
 import numpy as np
 from scipy.signal import resample_poly, sosfilt
 
+from .amp_options import amp_tuning
 from .device_catalog import DEVICE_SLOTS, DeviceCatalog, DeviceItem, load_device_catalog
 from .device_chain import (
     MAX_GLOBAL_STRENGTH,
@@ -60,6 +61,19 @@ def slot_effective_gain(chain: DeviceChainSettings, slot: DeviceSlotSettings) ->
     return max(0.0, min(1.0, float(slot.intensity))) * global_strength
 
 
+def _tuned_profile(item: DeviceItem, slot: DeviceSlotSettings) -> DeviceItem:
+    """Fold the selected layers into one profile before trims and strength."""
+    if item.slot != "amp" or not slot.amp_options:
+        return item
+    low, mid, high, h2, h3 = amp_tuning(*slot.amp_options)
+    return replace(
+        item,
+        tone_db=tuple(base + delta for base, delta in zip(item.tone_db, (low, mid, high))),
+        h2_percent=item.h2_percent * h2,
+        h3_percent=item.h3_percent * h3,
+    )
+
+
 def slot_filter_bands(
     item: DeviceItem,
     slot: DeviceSlotSettings,
@@ -69,6 +83,7 @@ def slot_filter_bands(
     factor = slot_effective_gain(chain, slot)
     if factor <= 0.0:
         return ()
+    item = _tuned_profile(item, slot)
     trims = (slot.low_trim_db, slot.mid_trim_db, slot.high_trim_db)
     bands: list[FilterBand] = []
     for name, trim in zip(("low", "mid", "high"), trims):
@@ -87,6 +102,7 @@ def slot_filter_bands(
 
 def slot_has_nonlinearity(item: DeviceItem, slot: DeviceSlotSettings, chain: DeviceChainSettings) -> bool:
     factor = slot_effective_gain(chain, slot)
+    item = _tuned_profile(item, slot)
     return factor > 0.0 and (
         abs(item.h2_percent) > 1e-8 or abs(item.h3_percent) > 1e-8
     )
@@ -389,6 +405,7 @@ def _apply_nonlinear_stage(
     should_cancel: Callable[[], bool] | None = None,
 ) -> np.ndarray:
     factor = slot_effective_gain(chain, slot)
+    item = _tuned_profile(item, slot)
     if factor <= 0.0 or (item.h2_percent <= 0.0 and item.h3_percent <= 0.0):
         return audio
     # The stated H2/H3 targets describe the output of a full-intensity stage.

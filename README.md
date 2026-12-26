@@ -10,8 +10,8 @@
 
 Windows 10/11 x64 的安装包、单文件便携版和校验值见 [GitHub Releases](https://github.com/SlightKior/Merodita/releases)：
 
-- `MeroditaSetup-3.3.0.exe`：安装版，当前用户安装，不需要管理员权限
-- `MeroditaPortable-3.3.0.exe`：单文件便携版，不需要安装
+- `MeroditaSetup-3.4.0.exe`：安装版，当前用户安装，不需要管理员权限
+- `MeroditaPortable-3.4.0.exe`：单文件便携版，不需要安装
 - `SHA256SUMS.txt` 与 `THIRD_PARTY_NOTICES.txt`：校验值和第三方许可
 
 发行文件目前未做代码签名，Windows SmartScreen 可能提示“未知发布者”。
@@ -43,6 +43,13 @@ Windows 10/11 x64 的安装包、单文件便携版和校验值见 [GitHub Relea
 - 28 个可自定义快捷键
 - 关闭窗口时直接退出，或隐藏到系统托盘继续播放
 - 无边框界面，普通窗口为轻微圆角，最大化时恢复标准矩形；本地播放和耳机模拟可离线使用
+
+## 3.4.0 耳放搭配与窗口恢复
+
+- 在“插件 → 器材模拟”中单击图标查看设置，双击图标直接打开选择器。顶栏“插件”选中时显示与“素材库”“设置”一致的短横线。
+- 第五槽改为联动选择“工作类别 → 放大结构 → 器件 / 对管 → 输出耦合”。例如，选择“AB 类 → 运放 → OPA1622 → 直耦 · OTL + OCL”，点“应用”后试听。分立结构可选互补对管，部分电子管方案可选输出变压器耦合。旧搭配保留原有调音。
+- 同一 Windows 用户在同一登录会话中只运行一个播放器实例。已最小化或隐藏到托盘时，再次打开快捷方式会恢复原窗口，不会另起播放队列。
+- 详见 [3.4.0 发布说明](docs/RELEASE_3.4.0.md)。
 
 ## 3.3.0 交互与界面修复
 
@@ -80,7 +87,7 @@ Windows 10/11 x64 的安装包、单文件便携版和校验值见 [GitHub Relea
 - 器材模拟是**风格化调音，非实物测量或 1:1 复刻**。现实中的透明器材、正确传输的数字线不一定产生可闻差异；这里允许有意放大听感。参数是创意目标，不是厂家实测。
 - 链顺序固定为：音源 → 数字线 → 解码器 → 模拟线 → 耳放 → 耳机线。每个槽独立启用/旁路、强度 0–100%，底部整体染色 0–150%（默认 100%）。
 - 3.2.1 时有 96 张原创 SVG，均来自用户提供的素材包：192×128、3:2、透明背景，通过 `QSvgRenderer` 等比显示，并按逻辑尺寸与 DPR 缓存；卡片上的型号另用原生文字显示。参考图鉴没有收入运行资源。3.3.0 移除了 8 项指定线材，当前为 88 张。
-- 器材清单和独立调音表位于 `merodita/assets/devices/manifest.json` 与 `profiles.json`，每项都有稳定 ID 与入口。`opamp`、`tube` 是耳放槽的器件/组合图，不新增信号级；耳放使用类别、器件、型号分层的兼容筛选。
+- 器材清单和基础调音表位于 `merodita/assets/devices/manifest.json` 与 `profiles.json`，每项都有稳定 ID 与入口。`opamp`、`tube` 是耳放槽的器件/组合图，不新增信号级；3.4.0 的耳放联动规则和调音修正见 `merodita/amp_options.py`。
 - 音源、数字线、DAC、模拟线、耳放、耳机线各自有线性 EQ 参数；黑胶数字转录、开盘带、磁带和指定耳放还带平滑 waveshaping 的轻微谐波饱和。黑胶是数字转录风格，不是唱机直连 DAC。
 - 数字线默认直通；有轻微染色倾向的数字线会明确标注为“创意微 EQ”，不代表真实数字传输差异。线材均为风格化趣味预设，不是电气仿真。
 - 七套内置搭配：全链直通、琥珀人声、黑胶夜场、晴空弦乐、深潜低频、磁带黄昏、午夜爵士。内置搭配只读；支持新建、另存、重命名、删除自建、还原与恢复。
@@ -184,7 +191,7 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-测试覆盖曲线解析、DSP、Crossfeed、空间混响、插件工作台与页面应用、88 项器材清单与 SVG 载入、器材 DSP/曲线/谐波/过采样、版本化配置与搭配、主界面内页面切换、最大字号布局、数值三角箭头、波形进度线、默认封面、声道微调、预渲染键、内存缓存、渲染缓存、自动响度、手动 PEQ、区间响度、播放次数、SQLite 持久化、旧版数据迁移、时间轴、快捷键、主题和 AutoEQ 目录。当前共 127 项测试。
+测试范围包括曲线解析、DSP、Crossfeed、空间混响、插件工作台与页面应用、88 项器材清单与 SVG 载入、耳放联动选择与兼容性、器材 DSP/曲线/谐波/过采样、版本化配置与搭配、主界面内页面切换、最大字号布局、数值三角箭头、波形进度线、默认封面、声道微调、预渲染键、内存缓存、渲染缓存、自动响度、手动 PEQ、区间响度、播放次数、SQLite 持久化、旧版数据迁移、时间轴、快捷键、主题和 AutoEQ 目录。
 
 ## 打包
 
@@ -208,7 +215,7 @@ foreach ($mode in 'onedir', 'onefile') {
 }
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\packaging\MeroditaInstaller.iss
 if ($LASTEXITCODE -ne 0) { throw '安装器编译失败' }
-Copy-Item .\release_build\onefile\dist\MeroditaPortable.exe .\release\MeroditaPortable-3.3.0.exe
+Copy-Item .\release_build\onefile\dist\MeroditaPortable.exe .\release\MeroditaPortable-3.4.0.exe
 Copy-Item .\USER_GUIDE.txt, .\THIRD_PARTY_NOTICES.txt .\release\
 ```
 
@@ -243,7 +250,8 @@ docs/preview-3.2.1-equipment-1320.png 3.2.1 最小窗口预览
 docs/preview-3.2.1-equipment-dark.png 3.2.1 现代暗色主题预览
 docs/preview-3.2.1-equipment-classic.png 3.2.1 经典主题预览
 docs/PLUGIN_WORKSPACE.md 3.2 插件工作台设计与后续风味模块规划
-docs/DEVICE_SIMULATION.md 器材模拟设计、3.2.1 实测记录与 3.3.0 更新
+docs/DEVICE_SIMULATION.md 器材模拟设计、耳放联动规则与历史实测记录
+docs/RELEASE_3.4.0.md 3.4.0 发布说明
 docs/RELEASE_3.3.0.md 3.3.0 发布说明与验证摘要
 LICENSES/               第三方许可证全文
 ```

@@ -570,7 +570,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.top_library_button)
 
         self.top_plugins_button = QPushButton("插件")
-        self.top_plugins_button.setObjectName("PluginNavButton")
+        self.top_plugins_button.setObjectName("TopBarButton")
         self.top_plugins_button.setCheckable(True)
         self.top_plugins_button.setCursor(Qt.PointingHandCursor)
         self.top_plugins_button.toggled.connect(self._set_plugin_mode)
@@ -4028,11 +4028,11 @@ class MainWindow(QMainWindow):
         if self._quitting or self._resources_closed:
             return
         if self.isMinimized():
-            self.showNormal()
-        else:
-            self.show()
-        self.raise_()
-        self.activateWindow()
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        target = QApplication.activeModalWidget() or self
+        target.raise_()
+        target.activateWindow()
 
     def _quit_from_tray(self) -> None:
         if self._quitting:

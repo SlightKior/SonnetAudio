@@ -178,5 +178,6 @@ def test_plugin_workspace_has_modern_theme_styles() -> None:
     sheet = build_style_sheet("Microsoft YaHei UI", 13, "mist_blue", "modern")
     assert "QFrame#PluginRail" in sheet
     assert "QPushButton#PluginCard" in sheet
-    assert "QWidget#TopBar QPushButton#PluginNavButton" in sheet
+    assert "QWidget#TopBar QPushButton#TopBarButton:checked" in sheet
+    assert "border-bottom: 2px solid" in sheet
     assert "QFrame#PluginPanel" in sheet
