@@ -184,7 +184,10 @@ TRACK_COVER_ROLE = Qt.UserRole + 6
 
 
 def track_heart_rect(rect: QRectF) -> QRectF:
-    return QRectF(rect.x() + 8, rect.center().y() - 11, 24, 22)
+    # Keep the visible glyph unchanged but give it a larger, touch-friendly
+    # 32 x 32 hit target.  The previous 24 x 22 target was easy to miss at
+    # high DPI and with the larger UI fonts.
+    return QRectF(rect.x() + 4, rect.center().y() - 16, 32, 32)
 
 
 def _heart_path(center: QPointF, size: float) -> QPainterPath:
@@ -361,7 +364,7 @@ class TrackListWidget(QListWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._heart_item = None
+        self._heart_track_id: int | None = None
         self._hovered_track_id: int | None = None
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
@@ -374,24 +377,32 @@ class TrackListWidget(QListWidget):
             return item
         return None
 
+    def _heart_track_id_at(self, position) -> int | None:
+        item = self._heart_at(position)
+        if item is None:
+            return None
+        track_id = item.data(TRACK_ID_ROLE)
+        return int(track_id) if track_id is not None else None
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
-            item = self._heart_at(event.position().toPoint())
-            if item is not None:
-                self._heart_item = item
+            track_id = self._heart_track_id_at(event.position().toPoint())
+            if track_id is not None:
+                # Remember the stable track id, not the item object: a list
+                # rebuild can replace all QListWidgetItem objects between
+                # press and release (favorite filtering, search, playback).
+                self._heart_track_id = track_id
                 event.accept()
                 return
-        self._heart_item = None
+        self._heart_track_id = None
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        if self._heart_item is not None and event.button() == Qt.LeftButton:
-            item = self._heart_item
-            self._heart_item = None
-            if self._heart_at(event.position().toPoint()) is item:
-                track_id = item.data(TRACK_ID_ROLE)
-                if track_id is not None:
-                    self.heart_clicked.emit(int(track_id))
+        if self._heart_track_id is not None and event.button() == Qt.LeftButton:
+            track_id = self._heart_track_id
+            self._heart_track_id = None
+            if self._heart_track_id_at(event.position().toPoint()) == track_id:
+                self.heart_clicked.emit(track_id)
                 event.accept()
                 return
         super().mouseReleaseEvent(event)
@@ -855,6 +866,11 @@ class ImageCard(QWidget):
             self._paint_original(painter, card)
         elif has_photo:
             self._paint_mist_photo(painter, card, cover)
+        elif self._kind == "headphone":
+            # A missing headphone photo should read as a name, not as a
+            # generic headphone pictogram.  The title remains the main label
+            # under the tile; the card itself becomes the large wordmark.
+            self._paint_headphone_name(painter, card.adjusted(18, 18, -18, -18))
         else:
             self._draw_placeholder_icon(painter, card.translated(0, -9))
             if self._placeholder:
@@ -913,15 +929,7 @@ class ImageCard(QWidget):
 
     def _paint_headphone(self, painter: QPainter, content: QRectF) -> None:
         if self._pixmap is None:
-            if self._placeholder:
-                painter.setPen(QColor(COLORS["text_dark"]))
-                painter.setFont(ui_font(15.0, bold=True))
-                text_rect = content.adjusted(20, 24, -20, -24)
-                painter.drawText(
-                    text_rect,
-                    Qt.AlignCenter | Qt.TextWordWrap,
-                    self._placeholder,
-                )
+            self._paint_headphone_name(painter, content)
             return
         target = content.adjusted(10, 6, -10, -6)
         scaled = self._pixmap.scaled(
@@ -930,6 +938,18 @@ class ImageCard(QWidget):
         x = target.x() + (target.width() - scaled.width()) / 2.0
         y = target.y() + (target.height() - scaled.height()) / 2.0
         painter.drawPixmap(int(x), int(y), scaled)
+
+    def _paint_headphone_name(self, painter: QPainter, content: QRectF) -> None:
+        if not self._placeholder:
+            return
+        color = COLORS["text"] if COLORS.get("mist") else COLORS["text_dark"]
+        painter.setPen(QColor(color))
+        painter.setFont(ui_font(15.0, bold=True))
+        painter.drawText(
+            content.adjusted(20, 24, -20, -24),
+            Qt.AlignCenter | Qt.TextWordWrap,
+            self._placeholder,
+        )
 
     def _paint_original(self, painter: QPainter, content: QRectF) -> None:
         center = content.center()

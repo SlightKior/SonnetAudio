@@ -2,7 +2,7 @@
 
 一个 Windows 本地桌面播放器，用源耳机和目标耳机的频响曲线做差分补偿，并通过时间轴把一首歌的不同时间段映射到不同的目标耳机或原声。
 
-![Merodita 云试听 3.3.0 雾蓝主界面](docs/preview-3.3.0-main.png)
+![Merodita 云试听 3.4.1 主界面：无照片的目标耳机显示纯文字名称](docs/preview-3.4.1-main-no-photo-target.png)
 
 > 截图为 Qt 主窗口使用演示数据渲染的效果，曲目、封面、波形及设备信息用于示意。Sennheiser HD 660S2 和 HD 490 Pro 的照片来自原版预览，仅用于型号识别，版权归原权利人。
 
@@ -10,8 +10,8 @@
 
 Windows 10/11 x64 的安装包、单文件便携版和校验值见 [GitHub Releases](https://github.com/SlightKior/Merodita/releases)：
 
-- `MeroditaSetup-3.4.0.exe`：安装版，当前用户安装，不需要管理员权限
-- `MeroditaPortable-3.4.0.exe`：单文件便携版，不需要安装
+- `MeroditaSetup-3.4.1.exe`：安装版，当前用户安装，不需要管理员权限
+- `MeroditaPortable-3.4.1.exe`：单文件便携版，不需要安装
 - `SHA256SUMS.txt` 与 `THIRD_PARTY_NOTICES.txt`：校验值和第三方许可
 
 发行文件目前未做代码签名，Windows SmartScreen 可能提示“未知发布者”。
@@ -24,7 +24,7 @@ Windows 10/11 x64 的安装包、单文件便携版和校验值见 [GitHub Relea
 - 右键歌曲可分别选择“立即播放”“下一首播放（插队）”“添加到队列末尾”
 - 顶部“插件”进入主窗口内的插件工作台：左侧列出 Crossfeed、场景混响、器材模拟和环境声，右侧显示当前插件的页面；器材模拟现已可用，环境声仍为后续版本占位
 - 设置、素材库、歌单和文件夹都在主窗口内容区切换，保留顶栏和窗口控制，不再以模态弹窗打断播放
-- 器材模拟：六个可旁路的槽位（音源 → 数字线 → 解码器 → 模拟线 → 耳放 → 耳机线）、88 张原创 SVG 器材插图、7 套内置搭配、“自定义”选项和可保存的自建搭配；线性 EQ 与轻微谐波饱和分开处理
+- 器材模拟：六个可旁路的槽位（音源 → 数字线 → 解码器 → 模拟线 → 耳放 → 耳机线）、88 张原创 SVG 器材插图、7 套内置搭配、修改后自动切换的“自定义”和可保存的自建搭配；线性 EQ 与轻微谐波饱和分开处理
 - Crossfeed：关闭、轻柔、标准、较强和手动参数；场景混响：27 种空间预设（原有 10 种 + 新增 17 个场景），干湿比默认 18%
 - 没有歌曲封面时使用可替换的默认封面（设置里的“默认封面”页）
 - 应用图标和快捷方式图标使用 Merodita 角色图的圆角方形版本
@@ -43,6 +43,18 @@ Windows 10/11 x64 的安装包、单文件便携版和校验值见 [GitHub Relea
 - 28 个可自定义快捷键
 - 关闭窗口时直接退出，或隐藏到系统托盘继续播放
 - 无边框界面，普通窗口为轻微圆角，最大化时恢复标准矩形；本地播放和耳机模拟可离线使用
+
+## 3.4.1 界面修复与性能基线
+
+![无照片的目标耳机显示纯文字名称](docs/preview-3.4.1-main-no-photo-target.png)
+
+- 目标耳机没有照片时，卡片内不再画通用耳机图标，直接用居中的大号文字显示耳机名称。有照片的耳机和“原声”的扬声器图标保持不变；没有照片的源耳机采用相同样式。
+- 器材模拟的搭配一经手动修改就自动切换到“自定义”，不再继续显示原名并附带一行修改提示。设备、强度、旁路、微调、整体染色和耳放四级选择都会触发；“还原”仍可回到修改前的命名搭配。
+- 修复歌曲行的爱心收藏：扩大命中区，点击期间列表重建后仍能按歌曲 ID 完成切换，并同步刷新当前播放队列中的所有同名条目。
+- 不修改 DSP 和音质。加入渲染等待日志的 `ready_ms`，并新增可重复运行的音效切换基准。3.4.0 的 4 分钟曲目冷路径实测中位等待为 8.1 到 8.5 秒，最快也要 2.4 秒；预取命中的下一首切换约 149ms。完整数据与 3.5.0 优化计划见 [PERFORMANCE_3.5_PLAN.md](docs/PERFORMANCE_3.5_PLAN.md)。
+- 详见 [3.4.1 发布说明](docs/RELEASE_3.4.1.md)。当前自动化测试共 163 项。
+
+![手动修改器材预设后自动显示自定义](docs/preview-3.4.1-custom-after-edit.png)
 
 ## 3.4.0 耳放搭配与窗口恢复
 
@@ -191,7 +203,7 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-测试范围包括曲线解析、DSP、Crossfeed、空间混响、插件工作台与页面应用、88 项器材清单与 SVG 载入、耳放联动选择与兼容性、器材 DSP/曲线/谐波/过采样、版本化配置与搭配、主界面内页面切换、最大字号布局、数值三角箭头、波形进度线、默认封面、声道微调、预渲染键、内存缓存、渲染缓存、自动响度、手动 PEQ、区间响度、播放次数、SQLite 持久化、旧版数据迁移、时间轴、快捷键、主题和 AutoEQ 目录。
+测试范围包括曲线解析、DSP、Crossfeed、空间混响、插件工作台与页面应用、88 项器材清单与 SVG 载入、耳放联动选择与兼容性、器材 DSP/曲线/谐波/过采样、版本化配置与搭配、修改后自动自定义及还原、无照片耳机文字占位、歌曲爱心收藏、主界面内页面切换、最大字号布局、数值三角箭头、波形进度线、默认封面、声道微调、预渲染键、内存缓存、渲染缓存、自动响度、手动 PEQ、区间响度、播放次数、SQLite 持久化、旧版数据迁移、时间轴、快捷键、主题和 AutoEQ 目录。当前共 163 项测试。
 
 ## 打包
 
@@ -215,7 +227,7 @@ foreach ($mode in 'onedir', 'onefile') {
 }
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\packaging\MeroditaInstaller.iss
 if ($LASTEXITCODE -ne 0) { throw '安装器编译失败' }
-Copy-Item .\release_build\onefile\dist\MeroditaPortable.exe .\release\MeroditaPortable-3.4.0.exe
+Copy-Item .\release_build\onefile\dist\MeroditaPortable.exe .\release\MeroditaPortable-3.4.1.exe
 Copy-Item .\USER_GUIDE.txt, .\THIRD_PARTY_NOTICES.txt .\release\
 ```
 
@@ -243,6 +255,8 @@ docs/preview-3.3.0-settings.png 3.3.0 主窗口内的设置页面
 docs/preview-3.3.0-playlists.png 3.3.0 主窗口内的歌单页面
 docs/preview-3.3.0-folders.png 3.3.0 主窗口内的文件夹页面
 docs/preview-3.3.0-equipment.png 3.3.0 器材模拟与自定义搭配
+docs/preview-3.4.1-main-no-photo-target.png 3.4.1 无照片目标耳的纯文字名字预览
+docs/preview-3.4.1-custom-after-edit.png 3.4.1 修改器材后自动显示自定义
 docs/preview-3.2.png    3.2 插件工作台预览
 docs/preview-3.2-reverb.png 3.2 场景混响页预览
 docs/preview-3.2.1-equipment.png 3.2.1 器材模拟工作台预览
@@ -251,6 +265,9 @@ docs/preview-3.2.1-equipment-dark.png 3.2.1 现代暗色主题预览
 docs/preview-3.2.1-equipment-classic.png 3.2.1 经典主题预览
 docs/PLUGIN_WORKSPACE.md 3.2 插件工作台设计与后续风味模块规划
 docs/DEVICE_SIMULATION.md 器材模拟设计、耳放联动规则与历史实测记录
+docs/PERFORMANCE_3.5_PLAN.md 3.4.0 音效切换基线与 3.5.0 性能优化计划
+docs/PERFORMANCE_3.4.0_BASELINE.csv 3.4.0 音效切换原始测量数据
+docs/RELEASE_3.4.1.md 3.4.1 发布说明
 docs/RELEASE_3.4.0.md 3.4.0 发布说明
 docs/RELEASE_3.3.0.md 3.3.0 发布说明与验证摘要
 LICENSES/               第三方许可证全文

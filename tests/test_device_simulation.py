@@ -777,11 +777,92 @@ def test_explicit_custom_choice_is_always_available_and_keeps_the_draft(
     assert page.preset_combo.currentData() == CUSTOM_PRESET_ID
     assert not page.rename_button.isEnabled()
     assert not page.delete_button.isEnabled()
+    assert not page.revert_preset_button.isEnabled()
     assert page.save_state_label.text() == "自定义搭配，另存后保留"
 
     page.new_draft()
     assert page.preset_combo.currentData() == CUSTOM_PRESET_ID
     assert page.draft_chain == default_chain(enabled=False)
+    page.deleteLater()
+    app.processEvents()
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["intensity", "bypass", "device", "trim", "global", "amp"],
+)
+def test_any_manual_gear_change_switches_a_selected_preset_to_custom(
+    tmp_path: Path, change: str
+) -> None:
+    app = _app()
+    page = DeviceSimulationPage(tmp_path / "device_chain.json")
+    page.preset_combo.setCurrentIndex(page.preset_combo.findData("amber_voice"))
+    app.processEvents()
+    original = page.store.preset("amber_voice").chain
+    assert page.selected_preset_id == "amber_voice"
+    assert page.draft_chain == original
+
+    if change == "intensity":
+        page.cards["source"].slider.setValue(17)
+    elif change == "bypass":
+        page.cards["source"].bypass_check.setChecked(True)
+    elif change == "device":
+        page._on_card_selected("source")
+        page.selector_combo.setCurrentIndex(page.selector_combo.findData("source_reel"))
+    elif change == "trim":
+        page.trim_spins[0].setValue(0.5)
+    elif change == "global":
+        page.global_slider.setValue(80)
+    else:
+        page._on_card_selected("amp")
+        mode, family, part, output = page.amp_combos
+        for combo, value in ((mode, "ab"), (family, "opamp"), (part, "opa1622"), (output, "otl_ocl")):
+            combo.setCurrentIndex(combo.findData(value))
+            app.processEvents()
+    app.processEvents()
+
+    assert page.draft_chain != original
+    assert page.selected_preset_id is None
+    assert page.preset_combo.currentData() == CUSTOM_PRESET_ID
+    assert page.preset_combo.currentText() == "自定义"
+    assert page._preset_origin_id == "amber_voice"
+    assert not page.rename_button.isEnabled()
+    assert not page.delete_button.isEnabled()
+    assert page.revert_preset_button.isEnabled()
+    assert page.save_state_label.text() == "自定义搭配，另存后保留"
+
+    # "还原" still knows the preset that was being edited before the draft
+    # became custom, and restores both the values and the combo identity.
+    page.revert_to_preset()
+    assert page.selected_preset_id == "amber_voice"
+    assert page._preset_origin_id == "amber_voice"
+    assert page.preset_combo.currentData() == "amber_voice"
+    assert page.draft_chain == original
+    assert not page.revert_preset_button.isEnabled()
+    page.deleteLater()
+    app.processEvents()
+
+
+def test_modified_preset_saved_by_an_older_version_loads_as_custom(tmp_path: Path) -> None:
+    app = _app()
+    path = tmp_path / "device_chain.json"
+    page = DeviceSimulationPage(path)
+    page.preset_combo.setCurrentIndex(page.preset_combo.findData("amber_voice"))
+    page.cards["source"].slider.setValue(17)
+    app.processEvents()
+    assert page.selected_preset_id is None
+    # Simulate 3.4.0, which kept active_preset_id after a manual edit.
+    page.store.set_applied(page.draft_chain, "amber_voice")
+    restored = DeviceSimulationPage(path)
+    assert restored.draft_chain == page.draft_chain
+    assert restored.selected_preset_id is None
+    assert restored.preset_combo.currentData() == CUSTOM_PRESET_ID
+    assert restored._preset_origin_id == "amber_voice"
+    assert restored.revert_preset_button.isEnabled()
+    restored.revert_to_preset()
+    assert restored.selected_preset_id == "amber_voice"
+    assert restored.draft_chain == restored.store.preset("amber_voice").chain
+    restored.deleteLater()
     page.deleteLater()
     app.processEvents()
 
@@ -837,6 +918,8 @@ def test_device_page_custom_presets_are_readonly_safe_and_draft_is_not_persisted
     page.cards["source"].slider.setValue(17)
     app.processEvents()
     assert page.draft_chain.slot("source").intensity == 0.17
+    assert page.selected_preset_id is None
+    assert page.preset_combo.currentData() == CUSTOM_PRESET_ID
     assert page.dirty and not changed
     assert not path.exists()
     assert page.draft_chain != page.store.applied_chain

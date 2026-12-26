@@ -7,6 +7,7 @@ import json
 import logging
 import random
 import sys
+import time
 from collections import OrderedDict
 from ctypes import wintypes
 from pathlib import Path
@@ -212,6 +213,7 @@ class MainWindow(QMainWindow):
         self._render_pending = False
         self._job_counter = 0
         self._latest_job_id = -1
+        self._render_requested_at: float | None = None
         self._pending_position_ms = 0
         self._pending_resume = False
         self._playhead_ms = 0
@@ -1298,7 +1300,6 @@ class MainWindow(QMainWindow):
                 item = self.track_list.item(row)
                 if item.data(TRACK_ID_ROLE) == track_id:
                     item.setData(TRACK_FAVORITE_ROLE, favorite)
-                    break
         self._update_favorite_button()
         self._set_status("已喜欢" if favorite else "已取消喜欢")
 
@@ -2515,6 +2516,7 @@ class MainWindow(QMainWindow):
         self._render_pending = True
         self._job_counter += 1
         self._latest_job_id = self._job_counter
+        self._render_requested_at = time.perf_counter()
         self.player.set_original(False)
         self.ab_button.blockSignals(True)
         self.ab_button.setChecked(False)
@@ -2719,6 +2721,12 @@ class MainWindow(QMainWindow):
             result.manual_loudness_applied,
             result.safety_gain_db,
         )
+        if self._render_requested_at is not None:
+            logger.info(
+                "音效切换等待 job=%s ready_ms=%.1f",
+                job_id,
+                (time.perf_counter() - self._render_requested_at) * 1000.0,
+            )
         if hasattr(self, "loudness_label"):
             if result.loudness_matched:
                 if result.manual_loudness_applied:

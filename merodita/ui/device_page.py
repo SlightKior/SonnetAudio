@@ -1,4 +1,4 @@
-"""In-window device simulation workbench for Merodita 3.3.0."""
+"""In-window device simulation workbench for Merodita."""
 
 from __future__ import annotations
 
@@ -412,7 +412,17 @@ class DeviceSimulationPage(QFrame):
         self._draft: DeviceChainSettings = self.store.applied_chain
         self._selected_slot = "source"
         self._armed_slot: str | None = None
-        self._selected_preset_id: str | None = self.store.active_preset_id
+        active_id = self.store.active_preset_id
+        active_preset = self.store.preset(active_id) if active_id else None
+        # A modification made by an older version may still carry the old
+        # active preset id.  Treat it as a custom draft right away, while
+        # remembering the named source for the "还原" button.
+        self._preset_origin_id: str | None = active_id if active_preset is not None else None
+        self._selected_preset_id: str | None = (
+            active_id
+            if active_preset is not None and active_preset.chain == self._draft
+            else None
+        )
         self._compare_mode = "off"
         self._compare_slot: str | None = None
         self._syncing = False
@@ -783,6 +793,8 @@ class DeviceSimulationPage(QFrame):
                 self.preset_combo.addItem(f"内置：{preset.name}", preset.id)
             for preset in self.store.custom_presets:
                 self.preset_combo.addItem(f"自建：{preset.name}", preset.id)
+            if self._preset_for(self._preset_origin_id) is None:
+                self._preset_origin_id = None
             if self._preset_for(self._selected_preset_id) is None:
                 self._selected_preset_id = None
             # “自定义” is always available so a user can leave a saved
@@ -928,6 +940,15 @@ class DeviceSimulationPage(QFrame):
 
     def _draft_changed(self) -> None:
         self._enable_draft()
+        selected = self._preset_for(self._selected_preset_id)
+        if selected is not None and self._draft != selected.chain:
+            # Editing any value detaches the draft from the named preset.
+            # Keep its source id separately so "还原" can still return to
+            # the saved values without losing the ability to save a new
+            # custom preset.
+            self._preset_origin_id = selected.id
+            self._selected_preset_id = None
+            self._rebuild_preset_combo()
         self._update_curve()
         self._refresh_dirty_state()
 
@@ -1071,11 +1092,15 @@ class DeviceSimulationPage(QFrame):
         preset_id = self.preset_combo.currentData()
         if preset_id == CUSTOM_PRESET_ID or not preset_id:
             self._selected_preset_id = None
+            # An explicit choice of "自定义" is a deliberate detach.  There
+            # is no longer a named origin for "还原" to return to.
+            self._preset_origin_id = None
         else:
             preset = self.store.preset(str(preset_id))
             if preset is None:
                 return
             self._selected_preset_id = preset.id
+            self._preset_origin_id = preset.id
             self._draft = preset.chain
         self._sync_all_from_draft()
 
@@ -1103,7 +1128,8 @@ class DeviceSimulationPage(QFrame):
         self.restore_button.setEnabled(dirty)
         preset = self._preset_for(self._selected_preset_id)
         modified = preset is None or self._draft != preset.chain
-        self.revert_preset_button.setEnabled(preset is not None and modified)
+        origin = self._preset_for(self._preset_origin_id)
+        self.revert_preset_button.setEnabled(origin is not None and self._draft != origin.chain)
         self.rename_button.setEnabled(preset is not None and not preset.builtin)
         self.delete_button.setEnabled(preset is not None and not preset.builtin)
         self.preset_readonly.setVisible(preset is not None and preset.builtin)
@@ -1138,6 +1164,7 @@ class DeviceSimulationPage(QFrame):
     def new_draft(self) -> None:
         self.stop_compare(emit=True)
         self._selected_preset_id = None
+        self._preset_origin_id = None
         self._draft = default_chain(enabled=False)
         self._rebuild_preset_combo()
         self._sync_all_from_draft()
@@ -1156,6 +1183,7 @@ class DeviceSimulationPage(QFrame):
     def save_as(self, name: str) -> None:
         preset = self.store.add_custom(name, self._draft)
         self._selected_preset_id = preset.id
+        self._preset_origin_id = preset.id
         self._rebuild_preset_combo()
         self._sync_all_from_draft()
         self.state_changed.emit()
@@ -1178,6 +1206,7 @@ class DeviceSimulationPage(QFrame):
         if self._selected_preset_id is None:
             raise ValueError("当前没有可重命名的自建搭配")
         self.store.rename_custom(self._selected_preset_id, name)
+        self._preset_origin_id = self._selected_preset_id
         self._rebuild_preset_combo()
         self._refresh_dirty_state()
         self.state_changed.emit()
@@ -1203,22 +1232,33 @@ class DeviceSimulationPage(QFrame):
             raise ValueError("当前没有可删除的自建搭配")
         self.store.delete_custom(self._selected_preset_id)
         self._selected_preset_id = None
+        self._preset_origin_id = None
         self._rebuild_preset_combo()
         self._refresh_dirty_state()
         self.state_changed.emit()
 
     def revert_to_preset(self) -> None:
-        preset = self._preset_for(self._selected_preset_id)
+        preset = self._preset_for(self._preset_origin_id or self._selected_preset_id)
         if preset is None:
             return
         self.stop_compare(emit=True)
         self._draft = preset.chain
+        self._selected_preset_id = preset.id
+        self._preset_origin_id = preset.id
+        self._rebuild_preset_combo()
         self._sync_all_from_draft()
 
     def restore_applied(self) -> None:
         self.stop_compare(emit=True)
-        self._selected_preset_id = self.store.active_preset_id
         self._draft = self.store.applied_chain
+        active_id = self.store.active_preset_id
+        active_preset = self.store.preset(active_id) if active_id else None
+        self._preset_origin_id = active_id if active_preset is not None else None
+        self._selected_preset_id = (
+            active_id
+            if active_preset is not None and active_preset.chain == self._draft
+            else None
+        )
         self._rebuild_preset_combo()
         self._sync_all_from_draft()
 
