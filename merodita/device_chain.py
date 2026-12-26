@@ -221,6 +221,16 @@ def _builtin_specs() -> tuple[dict, ...]:
                 "headphone": ("headphone_spc", 0.30),
             },
         },
+        {
+            # Explicit off state.  ``full_bypass`` also renders silence-free
+            # passthrough, but "无" is the unambiguous "device simulation
+            # disabled" choice and keeps the sidebar card in its inactive
+            # state after Apply.
+            "id": "none",
+            "name": "无",
+            "enabled": False,
+            "values": {},
+        },
     )
 
 

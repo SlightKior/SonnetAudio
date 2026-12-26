@@ -27,6 +27,19 @@ class Sample:
     enabled: bool
     seconds: float
     request_return_seconds: float
+    preview_seconds: float | None
+
+
+class _ActiveStream:
+    """A live-stream stand-in; no real audio device is opened by this tool."""
+
+    active = True
+
+    def stop(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.active = False
 
 
 def _summary(values: list[float]) -> dict[str, float]:
@@ -76,6 +89,10 @@ def main() -> int:
     win.show()
     app.processEvents()
     results: list[Sample] = []
+    preview_arrivals: list[float] = []
+    win.render_controller.render_preview.connect(
+        lambda _job, _preview: preview_arrivals.append(time.perf_counter())
+    )
 
     def wait_done(timeout: float = 180.0) -> float:
         start = time.perf_counter()
@@ -91,13 +108,26 @@ def main() -> int:
         # This is the cold-variant path: a brand-new audio effect combination
         # cannot be answered by a previously prefetched result.
         win._prefetch_cache.clear()
+        first_preview = len(preview_arrivals)
         started = time.perf_counter()
         action()
         returned = time.perf_counter() - started
         wait_done()
         seconds = time.perf_counter() - started
-        results.append(Sample(category, enabled, seconds, returned))
-        print(f"{category:10s} enabled={str(enabled):5s} {seconds:.3f}s", flush=True)
+        preview_seconds = (
+            preview_arrivals[first_preview] - started
+            if len(preview_arrivals) > first_preview
+            else None
+        )
+        results.append(Sample(category, enabled, seconds, returned, preview_seconds))
+        preview_text = (
+            "none" if preview_seconds is None else f"{preview_seconds * 1000:.0f}ms"
+        )
+        print(
+            f"{category:10s} enabled={str(enabled):5s} "
+            f"preview={preview_text:>6s} full={seconds:.3f}s",
+            flush=True,
+        )
 
     try:
         track_id = args.track_id
@@ -110,6 +140,12 @@ def main() -> int:
         wait_done()
         print(f"initial {time.perf_counter() - started:.3f}s, track={track_id}, "
               f"font={win._ui_font_size}", flush=True)
+        # Simulate a live stream without opening a sound device.  This makes
+        # the benchmark exercise the same keep-playing + preview path as a
+        # user changing a setting during playback.
+        win.player._stream = _ActiveStream()
+        win.player._playing = True
+        win.player._position = max(0, min(44100, win.player.duration_frames // 3))
         base_fx = win._audio_fx
         page = win.plugin_workspace.device_page
         base_chain = page.store.applied_chain
@@ -129,12 +165,13 @@ def main() -> int:
 
                 def apply_chain(chain=chain) -> None:
                     page.store.set_applied(chain, None)
-                    win._request_render()
+                    win._request_render(keep_playing=True)
 
                 measure("device", enabled, apply_chain)
 
         # The prefetch hit path is useful context: it is already far below the
         # slow path when the next track was prepared before the seam.
+        win.player._playing = False
         next_track = win._queue_neighbor(1, wrap=True)
         if next_track is not None and next_track.id != win._current_track.id:
             request = win._build_prefetch_request(next_track)
@@ -162,16 +199,29 @@ def main() -> int:
                 print(f"{category:11s} {str(enabled):7s} {summary['n']:2d} "
                       f"{summary['min']:6.3f} {summary['median']:6.3f} "
                       f"{summary['p95']:6.3f} {summary['max']:6.3f}")
+        previews = [s.preview_seconds for s in results if s.preview_seconds is not None]
+        if previews:
+            summary = _summary(previews)
+            print("\npreview latency (ms)")
+            print(f"n={summary['n']} min={summary['min'] * 1000:.1f} "
+                  f"median={summary['median'] * 1000:.1f} "
+                  f"p95={summary['p95'] * 1000:.1f} max={summary['max'] * 1000:.1f}")
+        print("preview missing:", sum(s.preview_seconds is None for s in results))
         if args.csv:
             with Path(args.csv).open("w", newline="", encoding="utf-8") as handle:
                 import csv
 
                 writer = csv.writer(handle)
-                writer.writerow(["category", "enabled", "seconds", "request_return_seconds"])
+                writer.writerow([
+                    "category", "enabled", "seconds", "request_return_seconds",
+                    "preview_latency_seconds",
+                ])
                 for sample in results:
                     writer.writerow([
                         sample.category, int(sample.enabled), f"{sample.seconds:.6f}",
                         f"{sample.request_return_seconds:.6f}",
+                        "" if sample.preview_seconds is None
+                        else f"{sample.preview_seconds:.6f}",
                     ])
     finally:
         win._shutdown_resources()

@@ -272,7 +272,7 @@ def test_custom_preset_crud_persists_and_builtins_are_readonly(tmp_path: Path) -
     catalog = load_device_catalog()
     path = tmp_path / "device_chain.json"
     store = DeviceStateStore(path, catalog)
-    assert len(store.builtin) == 7
+    assert len(store.builtin) == 8
     assert store.preset("full_bypass").chain.enabled is False
     for preset in store.builtin:
         assert preset.builtin and preset.name
@@ -313,6 +313,7 @@ def test_builtin_presets_match_the_supplied_flavour_table() -> None:
         "深潜低频",
         "磁带黄昏",
         "午夜爵士",
+        "无",
     ]
     expected = {
         "amber_voice": {
@@ -365,6 +366,34 @@ def test_builtin_presets_match_the_supplied_flavour_table() -> None:
         assert chain.slot("digital").item_id == "digital_direct"
     assert by_id["full_bypass"].chain.enabled is False
     assert not device_chain_has_effect(by_id["full_bypass"].chain)
+
+
+def test_none_preset_disables_the_chain_and_reports_inactive(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    page = DeviceSimulationPage(tmp_path / "device_chain.json")
+    page.preset_combo.setCurrentIndex(page.preset_combo.findData("amber_voice"))
+    page.apply_draft()
+    assert page.applied_chain.enabled is True
+    assert page.card_status()[1] is True
+
+    page.preset_combo.setCurrentIndex(page.preset_combo.findData("none"))
+    app.processEvents()
+    assert page.preset_combo.currentText() == "内置：无"
+    assert page.selected_preset_id == "none"
+    assert page.draft_chain.enabled is False
+    page.apply_draft()
+    assert page.store.active_preset_id == "none"
+    assert page.applied_chain.enabled is False
+    assert page.card_status() == ("未启用", False)
+    reloaded = DeviceSimulationPage(tmp_path / "device_chain.json")
+    assert reloaded.selected_preset_id == "none"
+    assert reloaded.preset_combo.currentText() == "内置：无"
+    assert reloaded.card_status() == ("未启用", False)
+    reloaded.deleteLater()
+    page.deleteLater()
+    app.processEvents()
 
 
 def test_packaged_resource_path_resolves_inside_meipass(monkeypatch, tmp_path: Path) -> None:
@@ -629,7 +658,7 @@ def test_device_page_preset_apply_draft_and_render_state(tmp_path: Path) -> None
     assert page.applied_chain.enabled is False
     assert page.card_status() == ("未启用", False)
     assert page.selected_slot == "source"
-    assert page.preset_combo.count() == 8
+    assert page.preset_combo.count() == 9
     assert page.preset_combo.itemText(page.preset_combo.findData(CUSTOM_PRESET_ID)) == "自定义"
     assert page.apply_button.isEnabled() is False
 
@@ -1040,6 +1069,14 @@ def test_main_window_routes_device_state_and_temporary_compare_to_the_render_req
         assert page.compare_mode == "off"
         assert win._device_chain_for_render().enabled is True
         assert win._device_chain_for_render().slot("dac").bypassed is False
+        # The explicit "无" preset is a real disabled state, and the plugin
+        # rail follows the applied chain rather than showing an enabled label.
+        page.preset_combo.setCurrentIndex(page.preset_combo.findData("none"))
+        page.apply_button.click()
+        app.processEvents()
+        assert page.store.active_preset_id == "none"
+        assert win._device_chain_for_render().enabled is False
+        assert win.plugin_workspace._cards[2].status_label.text() == "未启用"
     finally:
         win._shutdown_resources()
         win.close()

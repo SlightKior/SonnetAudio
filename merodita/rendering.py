@@ -12,7 +12,11 @@ from typing import Callable
 
 import numpy as np
 
-from .audio_fx import AudioFxSettings, apply_audio_fx
+from .audio_fx import (
+    REVERB_PRESET_VALUES,
+    AudioFxSettings,
+    apply_audio_fx,
+)
 from .audio_io import (
     AudioDecodeError,
     DecodedAudio,
@@ -31,6 +35,7 @@ from .timeline import canonical_segments
 
 PEAK_CEILING = 0.98
 STEM_CACHE_LIMIT = 8
+PRE_FX_CACHE_LIMIT = 2
 
 
 class RenderCancelled(RuntimeError):
@@ -60,6 +65,10 @@ class RenderRequest:
     device_chain: DeviceChainSettings | None = None
     progress: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
     should_cancel: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
+    # Optional low-latency bridge.  These fields do not participate in the
+    # render signature: the authoritative result is always the full track.
+    preview_start_frame: int | None = None
+    preview_frames: int = 0
 
 
 @dataclass
@@ -88,6 +97,23 @@ class RenderResult:
     @property
     def duration_ms(self) -> int:
         return int(round(self.frames / self.sample_rate * 1000.0))
+
+
+@dataclass
+class RenderPreview:
+    """Short, immediately playable look-ahead for an audio-setting change.
+
+    The full render started in parallel remains authoritative.  A preview is
+    used only while the previous complete result is still playing and is
+    replaced by the final buffer before it can run out.
+    """
+
+    job_id: int
+    track_id: int
+    start_frame: int
+    sample_rate: int
+    processed: np.ndarray
+    dry: np.ndarray
 
 
 def _render_signature(
@@ -205,6 +231,16 @@ class RenderEngine:
         self._dry_master_key: tuple | None = None
         self._dry_master: np.ndarray | None = None
         self._dry_master_lufs: float | None = None
+        # Exact processed audio after manual EQ and the device chain, before
+        # master effects and loudness matching.  This is the expensive prefix
+        # shared by every Crossfeed/reverb variation.  Keep two complete
+        # variants so flipping a device chain off and on again also hits.
+        self._pre_fx_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()
+        # Exact post-manual-EQ audio before the device chain.  Keeping the
+        # unflavoured prefix lets a device-only change render a short preview
+        # without recomputing the entire track.
+        self._pre_device_key: tuple | None = None
+        self._pre_device_processed: np.ndarray | None = None
 
     def _clear_track(self) -> None:
         self._track_key = None
@@ -216,12 +252,18 @@ class RenderEngine:
         self._dry_master_key = None
         self._dry_master = None
         self._dry_master_lufs = None
+        self._pre_fx_cache.clear()
+        self._pre_device_key = None
+        self._pre_device_processed = None
 
     def _clear_source(self) -> None:
         self._source_id = None
         self._stem_cache.clear()
         self._last_signature = None
         self._last_result = None
+        self._pre_fx_cache.clear()
+        self._pre_device_key = None
+        self._pre_device_processed = None
 
     def _get_correction(self, source: CurveRef, target: CurveRef) -> tuple[np.ndarray, list[str]]:
         key = (source.id, target.id)
@@ -261,12 +303,329 @@ class RenderEngine:
         self._decoded = decoded
         self._waveform = compute_waveform(decoded.dry)
         self._stem_cache.clear()
+        self._pre_fx_cache.clear()
+        self._pre_device_key = None
+        self._pre_device_processed = None
         self._last_signature = None
         self._last_result = None
         self._dry_master_key = None
         self._dry_master = None
         self._dry_master_lufs = None
         return decoded
+
+    def render_preview(
+        self, request: RenderRequest, start_frame: int, frame_count: int
+    ) -> RenderPreview | None:
+        """Render a short exact-context window for a master-FX/device update.
+
+        This is a latency bridge, not an alternative mastering path.  The
+        caller immediately starts the normal full render and swaps its result
+        in before the window ends.  If the cached processed prefix is not
+        available (for example after a headphone or manual-EQ change), return
+        None and keep the previous result playing instead.
+        """
+
+        if request.should_cancel and request.should_cancel():
+            raise RenderCancelled()
+        if self._last_result is None:
+            return None
+        if any(abs(float(segment.manual_gain_db)) > 1e-9 for segment in request.segments):
+            # Interval loudness envelopes are global; a later full render must
+            # supply them before preview can be considered exact.
+            return None
+        if self._last_result.track_id != request.track_id:
+            if int(start_frame) != 0:
+                return None
+            return self._render_start_preview(request, int(frame_count))
+        decoded = self._ensure_track(request)
+        segments = canonical_segments(request.segments, decoded.duration_ms)
+        signature = self._signature(request, segments, decoded.duration_ms)
+        pre_fx_key = signature[:-2] + signature[-1:]
+        pre_device_key = signature[:-2]
+        pre_fx = self._pre_fx_cache.get(pre_fx_key)
+        pre_device = (
+            self._pre_device_processed
+            if self._pre_device_key == pre_device_key
+            else None
+        )
+        device_applied = bool(
+            request.device_chain is not None
+            and device_chain_has_effect(request.device_chain)
+        )
+        if pre_fx is None and pre_device is None:
+            return None
+        frames = decoded.frames
+        start = max(0, min(int(start_frame), frames))
+        count = max(0, min(int(frame_count), frames - start))
+        if count == 0:
+            return None
+        fx = request.audio_fx
+        sample_rate = decoded.sample_rate
+        context = 0
+        if fx is not None and fx.active:
+            if fx.crossfeed_enabled:
+                # Butterworth IIR history is negligible after one second at
+                # the supported cutoffs; include it to avoid a cold-start tail.
+                context = max(context, int(sample_rate))
+            if fx.reverb_enabled:
+                rt60, predelay_ms, _damping = REVERB_PRESET_VALUES.get(
+                    fx.reverb_preset, (0.0, 0.0, 0.0)
+                )
+                context = max(
+                    context,
+                    int(math.ceil(sample_rate * rt60))
+                    + int(math.ceil(sample_rate * predelay_ms / 1000.0))
+                    + 2,
+                )
+        if pre_fx is None and device_applied:
+            # Device filters need a little input history to settle before the
+            # first audible preview sample.  Two seconds is far beyond their
+            # time constants and costs only a small slice of processing.
+            context = max(context, int(sample_rate * 2))
+        context = min(context, start)
+        window_start = start - context
+        window_end = start + count
+        if pre_fx is not None:
+            processed = np.ascontiguousarray(pre_fx[window_start:window_end])
+        else:
+            processed = np.ascontiguousarray(
+                pre_device[window_start:window_end]  # type: ignore[index]
+            )
+            if device_applied:
+                processed = apply_device_chain(
+                    processed,
+                    sample_rate,
+                    request.device_chain,
+                    should_cancel=request.should_cancel,
+                )
+        dry = np.ascontiguousarray(decoded.dry[window_start:window_end])
+        if fx is not None and fx.active:
+            processed = apply_audio_fx(processed, sample_rate, fx)
+            dry = apply_audio_fx(dry, sample_rate, fx)
+        processed = processed[context : context + count].astype(np.float32, copy=True)
+        dry = dry[context : context + count].astype(np.float32, copy=True)
+        if request.should_cancel and request.should_cancel():
+            raise RenderCancelled()
+
+        # Use the currently audible loudness/peak gain so the preview joins
+        # the old buffer without an audible level step.  The full render
+        # computes the new global gain and replaces these samples exactly.
+        previous = self._last_result
+        processed_gain_db = (
+            float(previous.loudness_gain_db) + float(previous.safety_gain_db)
+            if previous.loudness_matched
+            else float(previous.safety_gain_db)
+        )
+        safety = float(previous.safety_gain_db)
+        if math.isfinite(processed_gain_db) and abs(processed_gain_db) > 1e-9:
+            processed *= np.float32(10.0 ** (processed_gain_db / 20.0))
+        if math.isfinite(safety) and abs(safety) > 1e-9:
+            dry *= np.float32(10.0 ** (safety / 20.0))
+        peak = max(
+            float(np.max(np.abs(processed))) if processed.size else 0.0,
+            float(np.max(np.abs(dry))) if dry.size else 0.0,
+        )
+        if peak > PEAK_CEILING:
+            preview_gain = np.float32(PEAK_CEILING / peak)
+            processed *= preview_gain
+            dry *= preview_gain
+        return RenderPreview(
+            job_id=request.job_id,
+            track_id=request.track_id,
+            start_frame=start,
+            sample_rate=sample_rate,
+            processed=processed,
+            dry=dry,
+        )
+
+    def _render_start_preview(
+        self, request: RenderRequest, frame_count: int
+    ) -> RenderPreview | None:
+        """Latency bridge for an unprefetched next track.
+
+        A cold FLAC can be opened at its first 10 seconds in a few
+        milliseconds, while decoding the full four minutes takes seconds.
+        Only that short score is decoded and renders through the same filter,
+        device and master chain here.  The authoritative full render still
+        follows immediately in the same worker.
+        """
+
+        import soundfile as sf
+
+        frame_count = int(frame_count)
+        if frame_count <= 0:
+            return None
+        path = Path(request.track_path)
+        try:
+            info = sf.info(str(path))
+            source_rate = int(info.samplerate)
+            target_rate = int(request.sample_rate)
+            if source_rate <= 0 or target_rate <= 0:
+                return None
+            tail = int(target_rate * 0.5)
+            wanted_output = frame_count + tail
+            read_frames = int(math.ceil(wanted_output * source_rate / target_rate)) + 64
+            if info.frames and info.frames > 0:
+                read_frames = min(read_frames, int(info.frames))
+            data, rate = sf.read(
+                str(path),
+                start=0,
+                frames=read_frames,
+                dtype="float32",
+                always_2d=True,
+            )
+            if data.shape[0] < frame_count or data.shape[1] not in (1, 2):
+                return None
+            if data.shape[1] == 1:
+                data = np.repeat(data, 2, axis=1)
+            else:
+                data = np.ascontiguousarray(data)
+            if not np.all(np.isfinite(data)):
+                return None
+            if int(rate) != target_rate:
+                from scipy.signal import resample_poly
+
+                divisor = math.gcd(int(rate), target_rate)
+                data = resample_poly(
+                    data, target_rate // divisor, int(rate) // divisor, axis=0
+                ).astype(np.float32, copy=False)
+                data = np.ascontiguousarray(data)
+            if data.shape[0] < frame_count:
+                return None
+        except Exception:
+            return None
+        if request.should_cancel and request.should_cancel():
+            raise RenderCancelled()
+
+        work_frames = int(data.shape[0])
+        total_frames = int(round(request.duration_ms / 1000.0 * target_rate))
+        segments = canonical_segments(request.segments, request.duration_ms)
+        segment_frames: list[tuple[int, int, int | None]] = []
+        for index, segment in enumerate(segments):
+            start = 0 if index == 0 else int(round(segment.start_ms / 1000.0 * target_rate))
+            end = (
+                total_frames
+                if index == len(segments) - 1
+                else int(round(segment.end_ms / 1000.0 * target_rate))
+            )
+            segment_frames.append(
+                (max(0, min(work_frames, start)), max(0, min(work_frames, end)), segment.target_id)
+            )
+        crossfade_frames = int(round(request.crossfade_ms / 1000.0 * target_rate))
+        valid_lengths = [end - start for start, end, _ in segment_frames if end > start]
+        if crossfade_frames > 0 and len(segment_frames) > 1 and valid_lengths:
+            crossfade_frames = min(crossfade_frames, min(valid_lengths))
+        else:
+            crossfade_frames = 0
+        bypass_all = request.source is None or all(
+            segment.target_id is None for segment in segments
+        )
+        dry = data.astype(np.float32, copy=False)
+        if bypass_all:
+            processed = dry.copy()
+        else:
+            stems: dict[int, np.ndarray | None] = {}
+
+            def prefix_stem(target_id: int | None) -> np.ndarray | None:
+                if target_id is None:
+                    return dry
+                if request.source is not None and target_id == request.source.id:
+                    return dry
+                if target_id in stems:
+                    return stems[target_id]
+                target = request.targets.get(target_id)
+                if target is None:
+                    stems[target_id] = None
+                    return None
+                fir = self._get_filter(request, target)
+                stem = apply_fir(dry, fir)
+                stems[target_id] = stem
+                return stem
+
+            processed = np.zeros_like(dry)
+            for start, end, target_id in segment_frames:
+                if end <= start:
+                    continue
+                stem = prefix_stem(target_id)
+                processed[start:end] = (dry if stem is None else stem)[start:end]
+            if crossfade_frames > 0:
+                half = crossfade_frames // 2
+                window = _smoothstep(
+                    np.linspace(0.0, 1.0, crossfade_frames, dtype=np.float32)
+                )
+                inverse = 1.0 - window
+                for index in range(len(segment_frames) - 1):
+                    left_end = segment_frames[index][1]
+                    left_target = segment_frames[index][2]
+                    right_target = segment_frames[index + 1][2]
+                    if left_target == right_target:
+                        continue
+                    left_stem = prefix_stem(left_target)
+                    right_stem = prefix_stem(right_target)
+                    left_stem = dry if left_stem is None else left_stem
+                    right_stem = dry if right_stem is None else right_stem
+                    if left_stem is right_stem:
+                        continue
+                    start = left_end - half
+                    end = start + crossfade_frames
+                    if start < 0 or end > work_frames:
+                        continue
+                    processed[start:end] = (
+                        left_stem[start:end] * inverse[:, None]
+                        + right_stem[start:end] * window[:, None]
+                    )
+
+        if manual_eq_active(request.manual_eq):
+            processed = apply_manual_eq(processed, request.manual_eq, target_rate)
+        device_applied = bool(
+            request.device_chain is not None
+            and device_chain_has_effect(request.device_chain)
+        )
+        if device_applied:
+            processed = apply_device_chain(
+                processed,
+                target_rate,
+                request.device_chain,
+                should_cancel=request.should_cancel,
+            )
+        fx = request.audio_fx
+        if fx is not None and fx.active:
+            processed = apply_audio_fx(processed, target_rate, fx)
+            dry = apply_audio_fx(dry, target_rate, fx)
+        if request.should_cancel and request.should_cancel():
+            raise RenderCancelled()
+
+        # The final render will use whole-track gated loudness.  For the short
+        # bridge estimate the same target locally, then apply a local peak
+        # guard; these scalars are replaced by the authoritative ones.
+        try:
+            gain_db, _reference, _normalized = loudness_match_gain(
+                dry, processed, target_rate
+            )
+        except Exception:
+            gain_db = 0.0
+        if math.isfinite(gain_db) and abs(gain_db) > 1e-9:
+            processed = (processed * np.float32(10.0 ** (gain_db / 20.0))).astype(
+                np.float32, copy=False
+            )
+        processed = np.ascontiguousarray(processed[:frame_count])
+        dry = np.ascontiguousarray(dry[:frame_count])
+        peak = max(
+            float(np.max(np.abs(processed))) if processed.size else 0.0,
+            float(np.max(np.abs(dry))) if dry.size else 0.0,
+        )
+        if peak > PEAK_CEILING:
+            factor = np.float32(PEAK_CEILING / peak)
+            processed = processed * factor
+            dry = dry * factor
+        return RenderPreview(
+            job_id=request.job_id,
+            track_id=request.track_id,
+            start_frame=0,
+            sample_rate=target_rate,
+            processed=processed,
+            dry=dry,
+        )
 
     def render(self, request: RenderRequest) -> RenderResult:
         if request.should_cancel and request.should_cancel():
@@ -284,6 +643,9 @@ class RenderEngine:
         if source_changed != self._source_id:
             self._source_id = source_changed
             self._stem_cache.clear()
+            self._pre_fx_cache.clear()
+            self._pre_device_key = None
+            self._pre_device_processed = None
 
         warnings: list[str] = []
         warning_seen: set[str] = set()
@@ -397,34 +759,65 @@ class RenderEngine:
                 self._stem_cache.popitem(last=False)
 
         manual_changed = manual_eq_active(request.manual_eq)
-        if manual_changed:
-            if request.progress:
-                request.progress("正在应用手动均衡器")
-            processed = apply_manual_eq(processed, request.manual_eq, sample_rate)
-            if request.should_cancel and request.should_cancel():
-                raise RenderCancelled()
-
         device_applied = bool(
             request.device_chain is not None
             and device_chain_has_effect(request.device_chain)
         )
-        if device_applied:
-            # Deliberate decision: the device flavour is part of the processed
-            # branch only. The dry reference is the same unflavoured input used
-            # for the original A/B path and for loudness matching. Putting this
-            # after manual EQ keeps the existing headphone compensation intact;
-            # putting it before audio_fx keeps crossfeed/reverb as master FX
-            # shared by both branches.
-            if request.progress:
-                request.progress("正在应用器材模拟")
-            processed = apply_device_chain(
-                processed,
-                sample_rate,
-                request.device_chain,
-                should_cancel=request.should_cancel,
-            )
-            if request.should_cancel and request.should_cancel():
-                raise RenderCancelled()
+        # Everything up to this point except master effects is immutable for
+        # a given upstream configuration.  Dropping audio_fx from the key lets
+        # a Crossfeed, reverb, channel or compare-only change reuse the
+        # expensive device chain without touching its samples.  A two-entry
+        # LRU also makes an on/off device toggle hit on the return trip.
+        pre_fx_key = signature[:-2] + signature[-1:]
+        pre_device_key = signature[:-2]
+        cached_pre_fx = self._pre_fx_cache.get(pre_fx_key)
+        if cached_pre_fx is not None and cached_pre_fx.shape == processed.shape:
+            processed = cached_pre_fx
+            self._pre_fx_cache.move_to_end(pre_fx_key)
+        else:
+            cached_base = self._pre_device_processed
+            if (
+                self._pre_device_key == pre_device_key
+                and cached_base is not None
+                and cached_base.shape == processed.shape
+            ):
+                processed = cached_base
+            elif manual_changed:
+                if request.progress:
+                    request.progress("正在应用手动均衡器")
+                processed = apply_manual_eq(processed, request.manual_eq, sample_rate)
+                if request.should_cancel and request.should_cancel():
+                    raise RenderCancelled()
+            if not (
+                self._pre_device_key == pre_device_key
+                and self._pre_device_processed is not None
+                and self._pre_device_processed.shape == processed.shape
+            ):
+                self._pre_device_key = pre_device_key
+                self._pre_device_processed = processed
+
+            if device_applied:
+                # Deliberate decision: the device flavour is part of the processed
+                # branch only. The dry reference is the same unflavoured input used
+                # for the original A/B path and for loudness matching. Putting this
+                # after manual EQ keeps the existing headphone compensation intact;
+                # putting it before audio_fx keeps crossfeed/reverb as master FX
+                # shared by both branches.
+                if request.progress:
+                    request.progress("正在应用器材模拟")
+                processed = apply_device_chain(
+                    processed,
+                    sample_rate,
+                    request.device_chain,
+                    should_cancel=request.should_cancel,
+                )
+                if request.should_cancel and request.should_cancel():
+                    raise RenderCancelled()
+
+            self._pre_fx_cache[pre_fx_key] = processed
+            self._pre_fx_cache.move_to_end(pre_fx_key)
+            while len(self._pre_fx_cache) > PRE_FX_CACHE_LIMIT:
+                self._pre_fx_cache.popitem(last=False)
 
         fx_changed = request.audio_fx is not None and request.audio_fx.active
         fx_key = request.audio_fx.cache_key() if request.audio_fx is not None else None

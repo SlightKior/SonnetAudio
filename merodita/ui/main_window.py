@@ -211,6 +211,7 @@ class MainWindow(QMainWindow):
         self._selected_segment_index = -1
         self._current_result: RenderResult | None = None
         self._render_pending = False
+        self._render_keep_playing = False
         self._job_counter = 0
         self._latest_job_id = -1
         self._render_requested_at: float | None = None
@@ -241,6 +242,7 @@ class MainWindow(QMainWindow):
         self.render_controller.render_finished.connect(self._on_render_finished)
         self.render_controller.render_failed.connect(self._on_render_failed)
         self.render_controller.render_progress.connect(self._on_render_progress)
+        self.render_controller.render_preview.connect(self._on_render_preview)
         self.prefetch_controller = PrefetchController(self)
         self.prefetch_controller.prefetched.connect(self._on_prefetched)
         self._timer = QTimer(self)
@@ -1570,6 +1572,7 @@ class MainWindow(QMainWindow):
         self._selected_segment_index = -1
         self._current_result = None
         self._render_pending = False
+        self._render_keep_playing = False
         self._latest_job_id = -1
         self._playhead_ms = 0
         self._pending_position_ms = 0
@@ -1963,7 +1966,7 @@ class MainWindow(QMainWindow):
             self.plugin_workspace.set_audio_fx(fx)
         self._update_plugin_button()
         if self._current_track is not None and self._scene is not None:
-            self._request_render()
+            self._request_render(keep_playing=True)
 
     def _remember_presets(self, old: AudioFxSettings, new: AudioFxSettings) -> None:
         if old.crossfeed_preset != "off":
@@ -2020,7 +2023,7 @@ class MainWindow(QMainWindow):
         self._update_plugin_button()
         self._set_status("器材模拟已应用")
         if self._current_track is not None and self._scene is not None:
-            self._request_render()
+            self._request_render(keep_playing=True)
 
     def _on_device_compare_changed(self, mode: str, slot: object) -> None:
         page = self.plugin_workspace.device_page
@@ -2035,7 +2038,7 @@ class MainWindow(QMainWindow):
         self._update_plugin_button()
         page.set_sample_rate(self._render_sample_rate())
         if self._current_track is not None and self._scene is not None:
-            self._request_render()
+            self._request_render(keep_playing=True)
 
     def _device_chain_for_render(self):
         if not hasattr(self, "plugin_workspace"):
@@ -2055,13 +2058,13 @@ class MainWindow(QMainWindow):
         )
         save_audio_fx(self.paths.settings_path, self._audio_fx)
         if self._current_track is not None and self._scene is not None:
-            self._request_render()
+            self._request_render(keep_playing=True)
 
     def _on_manual_eq_changed(self, eq: ManualEq) -> None:
         self._manual_eq = eq
         save_manual_eq(self.paths.settings_path, eq)
         if self._current_track is not None and self._scene is not None:
-            self._request_render()
+            self._request_render(keep_playing=True)
         else:
             self._set_status("手动 EQ 已保存")
 
@@ -2350,12 +2353,18 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _toggle_play(self) -> None:
-        if self._current_result is None or self._render_pending:
+        if self._current_result is None and not (
+            self._render_pending and self._render_keep_playing and self.player.ready
+        ):
+            return
+        if self._render_pending and not self._render_keep_playing:
             return
         if not self.player.ready:
             return
         if self.player.playing:
             self.player.pause()
+            if self._render_pending:
+                self._pending_resume = False
             self._update_play_button()
             return
         if self.player.finished or self.player.position_frames >= self.player.duration_frames:
@@ -2466,9 +2475,11 @@ class MainWindow(QMainWindow):
         self.settings.setValue("audio/volume", self._volume)
 
     def _on_tick(self) -> None:
-        if self._render_pending:
+        if self._render_pending and not self._render_keep_playing:
             return
-        if self._current_result is None:
+        if self._current_result is None and not (
+            self._render_pending and self._render_keep_playing and self.player.ready
+        ):
             return
         if self.player.ready:
             position = self.player.position_ms
@@ -2476,7 +2487,11 @@ class MainWindow(QMainWindow):
                 self._playhead_ms = position
                 self.timeline.set_playhead(position)
                 self._update_time_ui()
-            if self.player.finished and not self._finished_handled:
+            if (
+                self.player.finished
+                and not self._finished_handled
+                and not self._render_pending
+            ):
                 self._finished_handled = True
                 self._handle_track_finished()
             elif not self.player.playing and not self._finished_handled:
@@ -2497,9 +2512,16 @@ class MainWindow(QMainWindow):
         *,
         resume: bool | None = None,
         position_ms: int | None = None,
+        keep_playing: bool = False,
     ) -> None:
         if self._current_track is None or self._scene is None:
             return
+        continue_old = bool(
+            keep_playing
+            and self._current_result is not None
+            and self.player.ready
+            and self.player.playing
+        )
         if not self._render_pending:
             if self.player.ready:
                 self._pending_position_ms = self.player.position_ms
@@ -2510,9 +2532,14 @@ class MainWindow(QMainWindow):
             self._pending_position_ms = position_ms
         if resume is not None:
             self._pending_resume = resume
-        if self.player.playing:
+        # Audio-setting edits can keep the old, fully valid result audible
+        # until the new one is complete.  Track changes and seeks still use
+        # the original stop-and-replace path.
+        self._render_keep_playing = continue_old
+        if self.player.playing and not continue_old:
             self.player.pause()
         self.prefetch_controller.cancel()
+        self._prefetch_tasks = []
         self._render_pending = True
         self._job_counter += 1
         self._latest_job_id = self._job_counter
@@ -2556,6 +2583,32 @@ class MainWindow(QMainWindow):
             device_chain=self._device_chain_for_render(),
             should_cancel=lambda: self._latest_job_id != job_id,
         )
+        if continue_old and self._track_duration_ms() >= 30000:
+            preview_start = int(self.player.position_frames)
+            frames = int(round(self._track_duration_ms() / 1000.0 * request.sample_rate))
+            remaining = max(0, frames - preview_start)
+            # Five percent of a track is plenty of audible headroom: on the
+            # reference 4-minute track the full result arrives in roughly
+            # 2.5...5.5s while this window covers 12s.  Keeping it short is
+            # what makes the first new sample arrive around 0.2...0.35s.
+            preview_frames = int(round(frames * 0.05))
+            preview_frames = min(remaining, ((preview_frames + 2047) // 2048) * 2048)
+            if preview_frames >= 8192:
+                request.preview_start_frame = preview_start
+                request.preview_frames = preview_frames
+        elif (
+            self._current_result is None
+            and not self.player.ready
+            and self._pending_resume
+            and self._track_duration_ms() >= 30000
+        ):
+            # A next track can be cold when the user jumps faster than
+            # prefetch.  Give the worker a start-of-track bridge too: it can
+            # decode and process the first few percent without waiting for a
+            # multi-minute FLAC to be fully decoded first.
+            frames = int(round(self._track_duration_ms() / 1000.0 * request.sample_rate))
+            request.preview_start_frame = 0
+            request.preview_frames = int(round(frames * 0.06))
         key = render_request_key(request)
         self._latest_render_key = key
         cached = self._prefetch_cache.pop(key, None)
@@ -2576,6 +2629,67 @@ class MainWindow(QMainWindow):
         self._update_enabled()
         self._update_play_button()
         self.render_controller.request_render(request)
+        # Keep the immediate-next prefetch alive while the foreground result
+        # renders.  If the user changes an effect shortly before the song
+        # ends, waiting for the full foreground render before restarting
+        # prefetch would guarantee a silent seam.  The prefetch worker has its
+        # own RenderEngine and thread, so both requests can make progress.
+        self._schedule_prefetch(during_render=True)
+
+    def _on_render_preview(self, job_id: int, preview) -> None:
+        """Swap in a short new-effect window while the full render continues."""
+
+        if job_id != self._latest_job_id or not self._render_pending:
+            return
+        if self._current_track is None or preview.track_id != self._current_track.id:
+            return
+        cold_start = self._current_result is None
+        if cold_start:
+            if not self._pending_resume or preview.start_frame != 0:
+                return
+            device_index = self._device.index if self._device is not None else None
+            self.player.set_buffers(
+                preview.processed, preview.dry, preview.sample_rate, device_index
+            )
+            self.player.set_volume(self._volume / 100.0)
+            self.player.set_original(False)
+            self._playhead_ms = 0
+            self._record_play_if_needed()
+            try:
+                self.player.play()
+            except AudioDeviceError as exc:
+                self._set_status(str(exc), warning=True)
+                return
+            # The short preview is now the live source.  The same-stream swap
+            # path will replace it with the complete result at its position.
+            self._render_keep_playing = True
+            self._pending_resume = False
+            self._update_time_ui()
+            self._update_play_button()
+            self._update_enabled()
+            if self._render_requested_at is not None:
+                logger.info(
+                    "音效切换预览 job=%s preview_ms=%.1f",
+                    job_id,
+                    (time.perf_counter() - self._render_requested_at) * 1000.0,
+                )
+            self._set_status("已开始试听下一首，正在生成完整结果")
+            return
+        elif not self._render_keep_playing or not self.player.playing:
+            return
+        if self.player.set_preview(
+            preview.start_frame,
+            preview.sample_rate,
+            preview.processed,
+            preview.dry,
+        ):
+            if self._render_requested_at is not None:
+                logger.info(
+                    "音效切换预览 job=%s preview_ms=%.1f",
+                    job_id,
+                    (time.perf_counter() - self._render_requested_at) * 1000.0,
+                )
+            self._set_status("已试听新设置，正在生成完整结果")
 
     def _finish_cached_render(self, job_id: int, result: RenderResult) -> None:
         from dataclasses import replace
@@ -2675,8 +2789,13 @@ class MainWindow(QMainWindow):
                         result.append(track)
         return result
 
-    def _schedule_prefetch(self) -> None:
-        if self._render_pending or self._current_track is None or self._current_result is None:
+    def _schedule_prefetch(self, *, during_render: bool = False) -> None:
+        if (
+            self._render_pending
+            and not during_render
+        ) or self._current_track is None or (
+            self._current_result is None and not during_render
+        ):
             return
         if self._prefetch_previous <= 0 and self._prefetch_next <= 0:
             self.prefetch_controller.start_batch([])
@@ -2695,6 +2814,14 @@ class MainWindow(QMainWindow):
                 continue
             tasks.append((key, request))
             seen.add(track.id)
+        task_keys = [key for key, _request in tasks]
+        active_keys = {key for key, _request in self._prefetch_tasks}
+        if set(task_keys).issubset(active_keys):
+            # This batch is already queued/in progress.  Calling start_batch
+            # again would cancel it from the beginning after every completed
+            # stage of the foreground render.
+            return
+        self._prefetch_tasks = list(tasks)
         self.prefetch_controller.start_batch(tasks)
 
     def _on_render_progress(self, job_id: int, message: str) -> None:
@@ -2739,15 +2866,52 @@ class MainWindow(QMainWindow):
                     )
             else:
                 self.loudness_label.setText("等响度：原声太轻或静音，无法计算")
+        keep_old = self._render_keep_playing
+        had_complete_result = self._current_result is not None
+        old_was_playing = self.player.playing
+        old_finished = self.player.finished
+        old_position_frames = self.player.position_frames
+        self._render_keep_playing = False
         self._render_pending = False
         self._current_result = result
         if self._latest_render_key is not None:
             self._remember_prefetch_result(self._latest_render_key, result)
         device_index = self._device.index if self._device is not None else None
-        self.player.set_buffers(result.processed, result.dry, result.sample_rate, device_index)
         self.player.set_volume(self._volume / 100.0)
-        position = max(0, min(result.duration_ms, self._pending_position_ms))
-        self.player.seek_ms(position)
+        replaced_live = False
+        if keep_old and (not old_finished or not had_complete_result):
+            replaced_live = self.player.replace_buffers(
+                result.processed,
+                result.dry,
+                result.sample_rate,
+                device_index,
+                max(0, min(int(old_position_frames), result.frames)),
+            )
+        if replaced_live:
+            position = int(
+                round(self.player.position_frames / result.sample_rate * 1000.0)
+            )
+            if keep_old and not had_complete_result and old_finished:
+                # The start-of-track bridge ran out just before the complete
+                # result arrived.  Resume the authoritative buffer at the
+                # position the preview reached instead of skipping the track.
+                try:
+                    self.player.play()
+                except AudioDeviceError as exc:
+                    self._set_status(str(exc), warning=True)
+        else:
+            self.player.set_buffers(
+                result.processed, result.dry, result.sample_rate, device_index
+            )
+            position = max(0, min(result.duration_ms, self._pending_position_ms))
+            self.player.seek_ms(position)
+            resume_after_swap = old_was_playing if keep_old else self._pending_resume
+            if resume_after_swap:
+                self._record_play_if_needed()
+                try:
+                    self.player.play()
+                except AudioDeviceError as exc:
+                    self._set_status(str(exc), warning=True)
         self._playhead_ms = position
         self.player.set_original(False)
         self.ab_button.blockSignals(True)
@@ -2758,12 +2922,6 @@ class MainWindow(QMainWindow):
         self.timeline.set_segments(self._segments, self._target_names())
         self.timeline.set_selected_index(self._selected_segment_index)
         self.timeline.set_playhead(position)
-        if self._pending_resume:
-            self._record_play_if_needed()
-            try:
-                self.player.play()
-            except AudioDeviceError as exc:
-                self._set_status(str(exc), warning=True)
         self._pending_resume = False
         self._finished_handled = False
         self._update_time_ui()
@@ -2777,6 +2935,11 @@ class MainWindow(QMainWindow):
             self._set_status("就绪")
         self._update_stage_status()
         self._schedule_prefetch()
+        if keep_old and old_finished and had_complete_result:
+            # The old buffer reached its natural end while the updated result
+            # was still rendering.  Continue with the normal next-track path
+            # instead of silently stopping at the old track's last frame.
+            self._handle_track_finished()
 
     def _on_render_failed(self, job_id: int, message: str) -> None:
         if job_id != self._latest_job_id:
@@ -2785,6 +2948,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "loudness_label"):
             self.loudness_label.setText("等响度：准备失败")
         self._render_pending = False
+        self._render_keep_playing = False
         self._current_result = None
         self.player.clear()
         self.player.set_original(False)
@@ -2856,7 +3020,10 @@ class MainWindow(QMainWindow):
 
     def _update_enabled(self) -> None:
         has_track = self._current_track is not None
-        ready = self._current_result is not None and not self._render_pending
+        live_old = self._render_keep_playing and self.player.ready
+        ready = (
+            self._current_result is not None and not self._render_pending
+        ) or live_old
         has_device = self._device is not None
         self.play_button.setEnabled(ready and has_device)
         self.ab_button.setEnabled(

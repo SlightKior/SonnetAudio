@@ -1,4 +1,4 @@
-Merodita 云试听 3.4.1
+Merodita 云试听 4.0.0
 Third-party notices and license information
 ==================================================
 

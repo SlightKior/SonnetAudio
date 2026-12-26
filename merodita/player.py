@@ -142,6 +142,12 @@ class PlaybackEngine:
         self._ab_target = 0  # 0 为补偿，1 为原声
         self._ab_mix = 0.0
         self._last_error: str | None = None
+        self._fade_previous: np.ndarray | None = None
+        self._fade_index = 0
+        self._preview_processed: np.ndarray | None = None
+        self._preview_dry: np.ndarray | None = None
+        self._preview_start = 0
+        self._preview_end = 0
 
     @property
     def ready(self) -> bool:
@@ -215,6 +221,159 @@ class PlaybackEngine:
             self._ab_target = 0
             self._ab_mix = 0.0
             self._last_error = None
+            self._fade_previous = None
+            self._fade_index = 0
+            self._preview_processed = None
+            self._preview_dry = None
+            self._preview_start = 0
+            self._preview_end = 0
+
+    def set_preview(
+        self,
+        start_frame: int,
+        sample_rate: int,
+        processed: np.ndarray,
+        dry: np.ndarray,
+        *,
+        fade_ms: float = 20.0,
+    ) -> bool:
+        """Install a short look-ahead window without interrupting the stream."""
+
+        with self._lock:
+            stream = self._stream
+            if (
+                stream is None
+                or not stream.active
+                or not self._playing
+                or self._processed is None
+                or self._dry is None
+                or int(sample_rate) != self._rate
+            ):
+                return False
+            new_processed = np.ascontiguousarray(processed, dtype=np.float32)
+            new_dry = np.ascontiguousarray(dry, dtype=np.float32)
+            start = max(0, min(int(start_frame), int(self._processed.shape[0])))
+            count = min(
+                int(new_processed.shape[0]),
+                int(new_dry.shape[0]),
+                int(self._processed.shape[0]) - start,
+            )
+            if count <= 0:
+                return False
+            # Smooth from whichever source is audible now (the base result or
+            # an earlier preview).
+            position = self._position
+            if position >= start + count:
+                # A very busy machine may deliver a preview after its entire
+                # window has already passed.  Keep the old result playing
+                # instead of claiming a stale preview was installed.
+                return False
+            fade_frames = min(
+                int(round(self._rate * float(fade_ms) / 1000.0)),
+                count - (position - start),
+                max(0, int(self._processed.shape[0]) - position),
+            )
+            if fade_frames > 1 and start <= position < start + count:
+                if (
+                    self._preview_processed is not None
+                    and self._preview_start <= position < self._preview_end
+                ):
+                    offset = position - self._preview_start
+                    prior_p = self._preview_processed[offset : offset + fade_frames]
+                    prior_d = self._preview_dry[offset : offset + fade_frames]  # type: ignore[index]
+                else:
+                    prior_p = self._processed[position : position + fade_frames]
+                    prior_d = self._dry[position : position + fade_frames]
+                previous = prior_p.astype(np.float32, copy=True)
+                mix = float(self._ab_mix)
+                if mix > 0.0:
+                    previous *= 1.0 - mix
+                    previous += prior_d * mix
+                self._fade_previous = previous
+                self._fade_index = 0
+            self._preview_processed = new_processed
+            self._preview_dry = new_dry
+            self._preview_start = start
+            self._preview_end = start + count
+            return True
+
+    def replace_buffers(
+        self,
+        processed: np.ndarray,
+        dry: np.ndarray,
+        sample_rate: int,
+        device: int | None,
+        position_frames: int,
+        *,
+        fade_ms: float = 20.0,
+    ) -> bool:
+        """Swap buffers on the already-running stream without reopening it.
+
+        This is used when a background re-render finishes while the old result
+        is still audible.  The old samples at the same playback position are
+        blended over a short window, so changing gain or filters does not
+        click.  Returns False when the caller must fall back to a full
+        ``set_buffers`` (no active stream or a device/sample-rate change).
+        """
+
+        with self._lock:
+            stream = self._stream
+            if (
+                stream is None
+                or not stream.active
+                or self._processed is None
+                or self._dry is None
+                or int(sample_rate) != self._rate
+                or device != self._device
+            ):
+                return False
+            new_processed = np.ascontiguousarray(processed, dtype=np.float32)
+            new_dry = np.ascontiguousarray(dry, dtype=np.float32)
+            old_processed, old_dry = self._processed, self._dry
+            total = int(new_processed.shape[0])
+            position = max(0, min(total, int(position_frames)))
+            fade_frames = max(0, int(round(self._rate * float(fade_ms) / 1000.0)))
+            fade_frames = min(fade_frames, total - position, int(old_processed.shape[0]) - position)
+            preview_active = bool(
+                self._preview_processed is not None
+                and self._preview_start <= position < self._preview_end
+            )
+            if preview_active:
+                fade_frames = min(fade_frames, self._preview_end - position)
+            if fade_frames > 1:
+                if preview_active:
+                    offset = position - self._preview_start
+                    layer_p = self._preview_processed[
+                        offset : offset + fade_frames  # type: ignore[index]
+                    ]
+                    layer_d = self._preview_dry[
+                        offset : offset + fade_frames  # type: ignore[index]
+                    ]
+                else:
+                    layer_p = old_processed[position : position + fade_frames]
+                    layer_d = old_dry[position : position + fade_frames]
+                previous = layer_p.astype(np.float32, copy=True)
+                mix = float(self._ab_mix)
+                if mix > 0.0:
+                    previous *= 1.0 - mix
+                    previous += layer_d * mix
+                self._fade_previous = previous
+                self._fade_index = 0
+            else:
+                self._fade_previous = None
+                self._fade_index = 0
+            self._processed = new_processed
+            self._dry = new_dry
+            self._position = position
+            self._finished = False
+            self._ab_target = 0
+            self._ab_mix = 0.0
+            self._last_error = None
+            self._preview_processed = None
+            self._preview_dry = None
+            self._preview_start = 0
+            self._preview_end = 0
+            return True
 
     def clear(self) -> None:
         with self._lock:
@@ -226,6 +385,12 @@ class PlaybackEngine:
             self._finished = False
             self._ab_target = 0
             self._ab_mix = 0.0
+            self._fade_previous = None
+            self._fade_index = 0
+            self._preview_processed = None
+            self._preview_dry = None
+            self._preview_start = 0
+            self._preview_end = 0
 
     def set_device(self, device: int | None) -> None:
         with self._lock:
@@ -245,6 +410,12 @@ class PlaybackEngine:
             frames = int(round(max(0, position_ms) / 1000.0 * self._rate))
             self._position = max(0, min(int(self._processed.shape[0]), frames))
             self._finished = False
+            self._fade_previous = None
+            self._fade_index = 0
+            self._preview_processed = None
+            self._preview_dry = None
+            self._preview_start = 0
+            self._preview_end = 0
 
     def seek_frames(self, position: int) -> None:
         with self._lock:
@@ -252,6 +423,12 @@ class PlaybackEngine:
                 return
             self._position = max(0, min(int(self._processed.shape[0]), int(position)))
             self._finished = False
+            self._fade_previous = None
+            self._fade_index = 0
+            self._preview_processed = None
+            self._preview_dry = None
+            self._preview_start = 0
+            self._preview_end = 0
 
     def play(self) -> None:
         with self._lock:
@@ -282,6 +459,12 @@ class PlaybackEngine:
             self._finished = False
             self._ab_target = 0
             self._ab_mix = 0.0
+            self._fade_previous = None
+            self._fade_index = 0
+            self._preview_processed = None
+            self._preview_dry = None
+            self._preview_start = 0
+            self._preview_end = 0
 
     def set_original(self, original: bool) -> None:
         with self._lock:
@@ -340,6 +523,24 @@ class PlaybackEngine:
                 available = min(int(frames), total - position)
                 processed = self._processed[position : position + available]
                 dry = self._dry[position : position + available]
+                if self._preview_processed is not None:
+                    if (
+                        self._preview_start <= position
+                        and position + available <= self._preview_end
+                    ):
+                        offset = position - self._preview_start
+                        processed = self._preview_processed[
+                            offset : offset + available
+                        ]
+                        dry = self._preview_dry[offset : offset + available]  # type: ignore[index]
+                    elif position >= self._preview_end:
+                        # The final full result has not arrived in time (for
+                        # example after a device stall): return to the still
+                        # valid previous complete buffer instead of silencing.
+                        self._preview_processed = None
+                        self._preview_dry = None
+                        self._preview_start = 0
+                        self._preview_end = 0
 
                 target_mix = float(self._ab_target)
                 fade_frames = max(1, int(self._rate * 0.025))
@@ -360,6 +561,28 @@ class PlaybackEngine:
                     weights = weights[:, None]
                     outdata[:available] = processed * (1.0 - weights) + dry * weights
                 self._ab_mix = end_mix
+
+                # Smoothly crossfade from the old rendered result to the new
+                # one after a background audio update.  The old and new
+                # buffers describe the same absolute playback position here.
+                if self._fade_previous is not None:
+                    fade_count = min(available, len(self._fade_previous) - self._fade_index)
+                    if fade_count > 0:
+                        weight = (
+                            np.arange(1, fade_count + 1, dtype=np.float32)
+                            / float(len(self._fade_previous))
+                        )
+                        old = self._fade_previous[
+                            self._fade_index : self._fade_index + fade_count
+                        ]
+                        outdata[:fade_count] = (
+                            old * (1.0 - weight[:, None])
+                            + outdata[:fade_count] * weight[:, None]
+                        )
+                        self._fade_index += fade_count
+                    if self._fade_index >= len(self._fade_previous):
+                        self._fade_previous = None
+                        self._fade_index = 0
 
                 if self._volume != 1.0:
                     np.multiply(outdata, self._volume, out=outdata)

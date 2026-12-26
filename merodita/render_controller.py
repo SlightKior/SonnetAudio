@@ -13,6 +13,7 @@ class _RenderWorker(QObject):
     finished = Signal(int, object)
     failed = Signal(int, str)
     progress = Signal(int, str)
+    preview = Signal(int, object)
 
     def __init__(self) -> None:
         super().__init__()
@@ -22,6 +23,19 @@ class _RenderWorker(QObject):
     def render(self, request: RenderRequest) -> None:
         try:
             request.progress = lambda message: self.progress.emit(request.job_id, message)
+            preview_start = getattr(request, "preview_start_frame", None)
+            preview_frames = int(getattr(request, "preview_frames", 0) or 0)
+            if preview_start is not None and preview_frames > 0:
+                try:
+                    preview = self.engine.render_preview(request, preview_start, preview_frames)
+                    if preview is not None:
+                        self.preview.emit(request.job_id, preview)
+                except RenderCancelled:
+                    return
+                except Exception:
+                    # Preview is an optional latency bridge.  A failure must
+                    # never prevent the authoritative full render below.
+                    pass
             result = self.engine.render(request)
             self.finished.emit(request.job_id, result)
         except RenderCancelled:
@@ -89,6 +103,7 @@ class RenderController(QObject):
     render_finished = Signal(int, object)
     render_failed = Signal(int, str)
     render_progress = Signal(int, str)
+    render_preview = Signal(int, object)
     _requested = Signal(object)
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -100,6 +115,7 @@ class RenderController(QObject):
         self._worker.finished.connect(self.render_finished, Qt.QueuedConnection)
         self._worker.failed.connect(self.render_failed, Qt.QueuedConnection)
         self._worker.progress.connect(self.render_progress, Qt.QueuedConnection)
+        self._worker.preview.connect(self.render_preview, Qt.QueuedConnection)
         self._thread.finished.connect(self._worker.deleteLater)
         self._thread.start()
 
